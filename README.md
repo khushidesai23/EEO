@@ -1,34 +1,43 @@
 # EEO
 
-EEO is an AI-native ephemeral environment orchestrator. This repository is at the P0 foundation phase; it does not yet accept GitHub webhooks, create environments, or operate a Kubernetes cluster.
+EEO will create isolated preview environments for pull requests. Phase P0 provides the FastAPI control API, PostgreSQL connectivity, and an Alembic baseline. The health endpoints and generated API schema are the current public surface.
 
-## Local setup (Windows + WSL2)
+## Local development
 
-Run Linux development commands from the repository under your WSL home filesystem where possible (`~/src/EEO`) for better filesystem performance. Install WSL2 Ubuntu, Git, Python 3.12, `uv`, and Docker Desktop. Enable Docker Desktop's WSL integration for the Ubuntu distribution. Verify `docker compose version` inside WSL. The project does not modify Windows or WSL host settings.
+Use Python 3.12, uv, and Docker Compose. On Windows, run the commands in WSL2 Ubuntu with Docker Desktop integration enabled for that distribution. Keep the checkout under your Linux home directory for faster file access.
 
-```bash
-cp .env.example .env
-uv sync --locked --all-groups
-docker compose up -d postgres
+```sh
+uv sync --locked
+docker compose up -d --wait postgres
 uv run --locked alembic upgrade head
-make lint
-make typecheck
-make test
-make api
+uv run --locked uvicorn eeo.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The API listens on `http://127.0.0.1:8000`; liveness is `/api/v1/health/live`, readiness is `/api/v1/health/ready`, and OpenAPI is `/docs`. PostgreSQL is bound to localhost on port 5432. Compose uses a disposable local-only password; never reuse it outside development. To stop PostgreSQL while retaining its local data, run `docker compose stop postgres`. `make db-down` removes containers but preserves the named volume; do not remove volumes unless you intend to delete local database data.
+The API serves `/api/v1/health/live`, `/api/v1/health/ready`, and `/openapi.json`, with interactive docs at `/docs`. Readiness checks PostgreSQL and returns 503 if it cannot complete the query within five seconds. If port 5432 is occupied, choose a free loopback host port in Compose and set the matching `EEO_DATABASE_URL`. Use `.env.example` as a template for local overrides. `docker compose down` stops the service and preserves the named volume.
 
-For database integration, keep the Compose PostgreSQL service running before migrations or readiness checks. Use Python 3.12 as declared in `.python-version`; Python 3.13 is outside the supported range. CI also runs dependency auditing, secret scanning, and a vulnerability scan of the PostgreSQL development image.
+## Checks
+
+```sh
+uv lock --check
+uv run --locked ruff check .
+uv run --locked mypy
+uv run --locked pytest
+```
+
+The readiness integration test needs a running disposable PostgreSQL database. CI provisions one, applies migrations, runs the checks, audits Python dependencies, and scans for committed secrets and PostgreSQL image vulnerabilities.
 
 ## Architecture
 
-P0 establishes one Python modular monolith, async FastAPI API process, PostgreSQL access, Alembic migrations, and local development/CI foundations. Planned separate API, durable job worker, Kubernetes operator, and optional AI worker processes will be introduced in their respective phases. See [the implementation plan](EEO_IMPLEMENTATION_PLAN.md), [ADRs](docs/adr/), [threat model](docs/threat-model/README.md), and [progress log](docs/PROGRESS.md).
+Keep one Python modular monolith. Add modules and processes as the active phase needs them. PostgreSQL owns requests, jobs, audit records, and build metadata. Use a transactional PostgreSQL queue with leases, fencing, and bounded retries. Kubernetes owns desired and observed runtime state after submission. Give each managed resource a single controller and use generations to reject stale updates.
 
-## Security model and limits
+Start with explicit Dockerfile builds and immutable prebuilt image digests. Scope caches to the project's trust boundary. Route ready previews through Traefik with authentication and TLS outside local development. Give each preview fresh storage with synthetic data and define reclaim behavior. Suspension retains its storage. Measure optimization against simple, reproducible baselines. Keep AI optional and advisory, redact inputs, and require approval before writing proposed changes.
 
-The target is a reproducible self-hosted portfolio platform, not a certified public multi-tenant PaaS. Initial development uses synthetic data and trusted repositories. Local development identity is explicitly gated by `EEO_LOCAL_DEV_AUTH_ENABLED`; P0 does not yet implement authentication or authorization and exposes no user data. Do not expose this API to untrusted networks. Kubernetes namespaces alone are not considered a hard hostile-tenant boundary. Production OIDC, webhook verification, scoped GitHub tokens, workload isolation, policies, audit, and authorization are future work and are not claimed as present.
+## Security
 
-## Phase status
+P0 exposes health and schema endpoints and has no user authentication. Keep the API and development database on loopback. Use the example credentials only with disposable local data. Keep real credentials out of source, images, and logs. Readiness reports a generic error and logs only the error type.
 
-Only P0 is in scope until reviewed and approved. See `docs/PROGRESS.md` for executed commands, results, and known limitations. No cloud resources have been provisioned.
+Later phases must verify webhook signatures and deduplicate deliveries, enforce project RBAC and scoped tokens, and validate repository paths and untrusted inputs. Isolate builders from control-plane credentials. Use workload quotas, restricted pods, and network policies that the CNI actually enforces. Kubernetes namespaces alone cannot contain arbitrary hostile workloads. Treat repository files, logs, and model output as untrusted. The [implementation plan](EEO_IMPLEMENTATION_PLAN.md) specifies the phase gates and remaining controls.
+
+## Status
+
+P0 is the current phase. After cleanup, `uv run --locked pytest -p no:cacheprovider` passed all three tests on disposable PostgreSQL 18.0. Alembic upgraded to `0001_p0_baseline`, downgraded to base, and upgraded again. Lockfile, lint, type, dependency audit, and Compose configuration checks passed. The tests emitted a Starlette warning about the existing HTTPX test client. Live testing of the pinned PostgreSQL 16.16 Compose image and hosted CI remains pending.

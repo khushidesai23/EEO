@@ -1,12 +1,13 @@
 # Project operating instructions
 
-`EEO_IMPLEMENTATION_PLAN.md` is the authoritative product and architecture specification. Read it, this file, and `docs/PROGRESS.md` before making changes. Implement only the phase the user authorized and stop at its acceptance gate.
+`EEO_IMPLEMENTATION_PLAN.md` is the authoritative product and architecture specification. Read it, this file, and `README.md` before making changes. Implement only the phase the user authorized and stop at its acceptance gate.
 
 ## Workflow
 
 - Inspect the repository and `git status` before editing. Preserve unrelated and untracked user files.
-- State scope and assumptions, make the smallest coherent change, inspect the diff, update docs and progress, and run relevant checks. Report actual commands and results; never claim an unrun check passed.
-- Keep changes typed, modular, and dependency-injected. Keep domain logic independent of FastAPI and Kubernetes. Use async I/O where appropriate; never block the event loop with synchronous Kubernetes calls.
+- Make the smallest coherent change, inspect the diff, update README when behavior or verification changes, and run relevant checks. Report actual commands, results, and blockers.
+- Create files, directories, dependencies, adapters, and processes only when the active phase needs them. Keep modules typed and cohesive. Introduce abstractions when they solve a concrete problem. Keep domain logic independent of FastAPI and Kubernetes and avoid blocking async I/O.
+- Keep essential setup, architecture, security, and phase status in README. Keep tool settings in `pyproject.toml` where supported and exclude local environments, caches, and secrets from Git and Docker.
 - Explain every added dependency and pin it. Do not add placeholder success paths, silently swallow exceptions, hardcode secrets, fabricate benchmark results, or make unrelated broad refactors.
 - Do not commit or push, deploy cloud resources, create credentials, change host settings, or run destructive commands without explicit user authorization. Stop at each phase gate for review.
 
@@ -18,16 +19,4 @@
 - Keep PostgreSQL authoritative for requests/jobs/audit and Kubernetes desired/observed state responsibilities as specified in the plan. Do not hold DB transactions across network calls.
 - Document remaining integration/security limitations. No cloud provisioning without explicit approval.
 
-## P0 developer commands
-
-Use Python 3.12 in WSL2 Ubuntu with `uv`; dependency versions are pinned in `pyproject.toml` and `uv.lock`.
-
-- `make bootstrap`
-- `make lint`
-- `make typecheck`
-- `make test`
-- `make db-up`
-- `make migrate`
-- `make api`
-
-Read `README.md` for WSL/Docker Desktop setup. Phase P0 checks must not require Kubernetes, GitHub credentials, or cloud resources.
+Read `README.md` for setup and checks. Use the pinned Python environment and a disposable PostgreSQL database for P0 verification.
