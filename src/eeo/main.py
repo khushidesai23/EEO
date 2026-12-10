@@ -1,23 +1,60 @@
 """FastAPI application entry point."""
 
+import logging
+from asyncio import timeout
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import structlog
+from fastapi import FastAPI, HTTPException, status
+from sqlalchemy import text
 
-from eeo.api.health import router as health_router
-from eeo.core.config import get_settings
-from eeo.core.logging import configure_logging
-from eeo.db.session import engine
+from eeo.config import get_settings
+from eeo.db import engine
+
+logger = structlog.get_logger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Set up logging and release the async DB pool at process shutdown."""
-    configure_logging(get_settings().log_level)
-    yield
-    await engine.dispose()
+    logging.basicConfig(format="%(message)s", level=get_settings().log_level)
+    structlog.configure(
+        processors=[
+            structlog.contextvars.merge_contextvars,
+            structlog.processors.add_log_level,
+            structlog.processors.TimeStamper(fmt="iso", utc=True),
+            structlog.processors.JSONRenderer(),
+        ],
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        wrapper_class=structlog.stdlib.BoundLogger,
+        cache_logger_on_first_use=True,
+    )
+    try:
+        yield
+    finally:
+        await engine.dispose()
 
 
 app = FastAPI(title="EEO Control API", version="0.1.0", lifespan=lifespan)
-app.include_router(health_router, prefix="/api/v1")
+
+
+@app.get("/api/v1/health/live", tags=["health"])
+async def live() -> dict[str, str]:
+    """Report that the process can serve requests."""
+    return {"status": "live"}
+
+
+@app.get("/api/v1/health/ready", tags=["health"])
+async def ready() -> dict[str, str]:
+    """Report readiness only when PostgreSQL accepts a query."""
+    try:
+        async with timeout(5), engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+    except Exception as exc:
+        logger.warning("database readiness check failed", error_type=type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "database_unavailable", "message": "Database is not ready"},
+        ) from None
+    return {"status": "ready"}

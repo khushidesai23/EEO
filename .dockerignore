@@ -1,0 +1,17 @@
+.git
+**/.venv
+**/.env
+**/.env.*
+!**/.env.example
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/pytest-cache-files-*
+**/.mypy_cache
+**/.ruff_cache
+**/.uv_cache
+**/.coverage*
+**/htmlcov
+**/build
+**/dist
+**/*.egg-info

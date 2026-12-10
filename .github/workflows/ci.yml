@@ -25,7 +25,6 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      EEO_ENVIRONMENT: test
       EEO_DATABASE_URL: postgresql+asyncpg://eeo:eeo_local_only@localhost:5432/eeo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

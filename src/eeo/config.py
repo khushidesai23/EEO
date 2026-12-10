@@ -1,0 +1,24 @@
+"""Runtime settings shared by the API and migrations."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="EEO_", env_file=".env", extra="ignore")
+
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    database_url: SecretStr = SecretStr("postgresql+asyncpg://eeo:eeo_local_only@localhost:5432/eeo")
+
+    @property
+    def sqlalchemy_database_url(self) -> URL:
+        return make_url(self.database_url.get_secret_value())
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

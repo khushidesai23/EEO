@@ -1,29 +1,20 @@
 """Alembic migration environment supporting async PostgreSQL."""
 
 import asyncio
-from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import Connection, pool
-from sqlalchemy.ext.asyncio import async_engine_from_config
+from sqlalchemy.ext.asyncio import create_async_engine
 
-from eeo.core.config import get_settings
+from eeo.config import get_settings
 
-config = context.config
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
-
-config.set_main_option(
-    "sqlalchemy.url", get_settings().database_url.get_secret_value().replace("%", "%%")
-)
-target_metadata = None
+database_url = get_settings().sqlalchemy_database_url
 
 
 def run_migrations_offline() -> None:
     """Run migrations without creating a DB connection."""
     context.configure(
-        url=config.get_main_option("sqlalchemy.url"),
-        target_metadata=target_metadata,
+        url=database_url,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -33,21 +24,19 @@ def run_migrations_offline() -> None:
 
 def do_run_migrations(connection: Connection) -> None:
     """Configure and execute migrations on the supplied connection."""
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(connection=connection)
     with context.begin_transaction():
         context.run_migrations()
 
 
 async def run_migrations_online() -> None:
     """Create an async engine and run migrations on its synchronous bridge."""
-    connectable = async_engine_from_config(
-        config.get_section(config.config_ini_section, {}) or {},
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
-    async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
-    await connectable.dispose()
+    engine = create_async_engine(database_url, poolclass=pool.NullPool, hide_parameters=True)
+    try:
+        async with engine.connect() as connection:
+            await connection.run_sync(do_run_migrations)
+    finally:
+        await engine.dispose()
 
 
 if context.is_offline_mode():
