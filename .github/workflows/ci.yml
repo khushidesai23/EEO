@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.8-alpine
+        env:
+          POSTGRES_DB: eeo
+          POSTGRES_USER: eeo
+          POSTGRES_PASSWORD: eeo_local_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U eeo -d eeo"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      EEO_ENVIRONMENT: test
+      EEO_DATABASE_URL: postgresql+asyncpg://eeo:eeo_local_only@localhost:5432/eeo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-groups
+      - run: uv run --locked ruff check .
+      - run: uv run --locked mypy
+      - run: uv run --locked alembic upgrade head
+      - run: uv run --locked pytest
