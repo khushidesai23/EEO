@@ -12,7 +12,7 @@ Status: implementation complete; acceptance gate is blocked on local PostgreSQL/
 | P0 lint/type/test and GitHub Actions | Implemented; DB test blocked locally | CI runs lint, type, dependency/secret/container scans, migration, and tests against PostgreSQL. Lint/type/unit/dependency-audit checks passed locally; integration check needs correctly configured PostgreSQL. |
 | P0 docs, threat model, ADRs | Implemented | WSL setup, threat model, eight initial ADRs, and this progress log added. |
 
-P0 commits: `ea9766f` (foundation scaffold), `24dbf49` (operating docs, ADRs, threat model, and CI), and `8c13eef` (progress verification). A follow-up CI security hardening change adds dependency, secret, and container scans. No benchmark, cloud deployment, Kubernetes integration, or P1 behavior is claimed.
+P0 commits: `ea9766f` (foundation scaffold), `24dbf49` (operating docs, ADRs, threat model, and CI), `8c13eef` (progress verification), and `3587a71` (dependency, secret, and container scans). No benchmark, cloud deployment, Kubernetes integration, or P1 behavior is claimed.
 
 ## Commands and results
 
