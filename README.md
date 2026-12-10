@@ -19,7 +19,7 @@ make api
 
 The API listens on `http://127.0.0.1:8000`; liveness is `/api/v1/health/live`, readiness is `/api/v1/health/ready`, and OpenAPI is `/docs`. PostgreSQL is bound to localhost on port 5432. Compose uses a disposable local-only password; never reuse it outside development. To stop PostgreSQL while retaining its local data, run `docker compose stop postgres`. `make db-down` removes containers but preserves the named volume; do not remove volumes unless you intend to delete local database data.
 
-For database integration, keep the Compose PostgreSQL service running before migrations or readiness checks. Use Python 3.12 as declared in `.python-version`; Python 3.13 is outside the supported range.
+For database integration, keep the Compose PostgreSQL service running before migrations or readiness checks. Use Python 3.12 as declared in `.python-version`; Python 3.13 is outside the supported range. CI also runs dependency auditing, secret scanning, and a vulnerability scan of the PostgreSQL development image.
 
 ## Architecture
 
