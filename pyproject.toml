@@ -7,7 +7,9 @@ dependencies = [
   "alembic==1.20.1",
   "asyncpg==0.30.0",
   "fastapi==0.166.0",
+  "httpx==0.28.1",
   "pydantic-settings==2.8.1",
+  "pyjwt[crypto]==2.15.1",
   "sqlalchemy==2.0.40",
   "structlog==25.2.0",
   "uvicorn==0.34.0",
@@ -15,7 +17,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "httpx==0.28.1",
   "mypy==1.15.0",
   "pip-audit==2.10.1",
   "pytest==9.0.3",

@@ -1,7 +1,7 @@
 # EEO — AI-Native Ephemeral Environment Orchestrator
 ## Implementation specification and Codex execution contract
 
-Status: proposed greenfield design; no implementation or benchmark results are claimed. Target: a reproducible, self-hosted portfolio platform, not a certified multi-tenant public PaaS. Default development host: Windows 10 + WSL2 Ubuntu + Docker Desktop; execute Linux commands inside WSL. Use synthetic data and trusted repositories initially.
+Status: P0 implementation complete; hosted Trivy rerun pending. P1 GitHub and jobs implementation with local acceptance tests complete; P2 has not started. No benchmark results are claimed. Target: a reproducible, self-hosted portfolio platform, not a certified multi-tenant public PaaS. Default development host: Windows 10 + WSL2 Ubuntu + Docker Desktop; execute Linux commands inside WSL. Use synthetic data and trusted repositories initially.
 
 ## 1. Product scope
 
