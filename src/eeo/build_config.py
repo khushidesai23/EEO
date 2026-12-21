@@ -62,6 +62,18 @@ class Readiness(ConfigModel):
         return self
 
 
+class Storage(ConfigModel):
+    size: Literal["1Gi", "2Gi", "4Gi"]
+    mountPath: str = Field(pattern=r"^/[A-Za-z0-9_/-]+$", max_length=128)
+
+    @model_validator(mode="after")
+    def check_mount(self) -> Self:
+        path = PurePosixPath(self.mountPath)
+        if len(path.parts) < 3 or path.parts[1] not in {"app", "data", "var"}:
+            raise ValueError("Storage must mount below /app, /data or /var")
+        return self
+
+
 class Service(ConfigModel):
     build: DockerfileBuild | None = None
     image: Image | None = None
@@ -71,6 +83,9 @@ class Service(ConfigModel):
     env: dict[str, str] = Field(default_factory=dict, max_length=32)
     resources: Resources | None = None
     readiness: Readiness | None = None
+    storage: Storage | None = None
+    uid: int = Field(default=10001, ge=1, le=65535)
+    passwordEnv: Literal["POSTGRES_PASSWORD", "DB_PASSWORD"] | None = None
 
     @model_validator(mode="after")
     def check_selection(self) -> Self:

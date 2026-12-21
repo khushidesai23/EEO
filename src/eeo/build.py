@@ -20,7 +20,7 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from eeo.build_config import load_config, schema_json
+from eeo.build_config import BuildConfig, load_config, schema_json
 
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -47,6 +47,7 @@ class BuildResult:
 class BuildReport:
     config_hash: str
     services: tuple[BuildResult, ...]
+    config: BuildConfig | None = None
 
 
 def tool_env() -> dict[str, str]:
@@ -228,7 +229,7 @@ async def build_revision(
                 results.append(
                     BuildResult(name, f"{image}@{digest}", time.monotonic() - start, log)
                 )
-        return BuildReport(config_hash, tuple(results))
+        return BuildReport(config_hash, tuple(results), config)
 
 
 def check_context(root: Path) -> None:
@@ -273,7 +274,8 @@ def main() -> int:
             report = asyncio.run(
                 build_revision(source, args.sha, args.registry_port, args.timeout)
             )
-            print(json.dumps(asdict(report)))
+            print(json.dumps({"config_hash": report.config_hash,
+                              "services": [asdict(service) for service in report.services]}))
         else:
             from eeo.build_records import build_pull_request
 
@@ -281,7 +283,8 @@ def main() -> int:
                 build_pull_request(args.project, args.number, args.sha, args.registry_port,
                                    args.timeout)
             )
-            print(json.dumps(asdict(report)))
+            print(json.dumps({"config_hash": report.config_hash,
+                              "services": [asdict(service) for service in report.services]}))
     except ValidationError as exc:
         print(exc.json(include_input=False, include_context=False), file=sys.stderr)
         return 1

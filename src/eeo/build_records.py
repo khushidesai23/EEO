@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 from eeo.build import GITHUB, SHA, BuildError, BuildReport, build_revision
 from eeo.db import session_factory
 from eeo.github import GitHubAPIError, clone_token, fetch_pull_request
-from eeo.models import BuildRun, Installation, Project, Repository
+from eeo.models import BuildRun, Installation, PreviewRequest, Project, Repository
 
 
 async def verify_revision(
@@ -89,4 +89,9 @@ async def build_pull_request(
             state="done", finished_at=datetime.now(UTC),
             config_hash=report.config_hash, result=[asdict(service) for service in report.services],
         ))
+        if report.config is not None:
+            session.add(PreviewRequest(
+                id=run_id, config=report.config.model_dump(mode="json"),
+                state="queued", requested_at=datetime.now(UTC),
+            ))
     return report

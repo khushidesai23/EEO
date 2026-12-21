@@ -38,6 +38,8 @@ spec:
                   message: generation cannot move backwards
                 - rule: self.generation > oldSelf.generation || self.services == oldSelf.services
                   message: changing services requires a new generation
+                - rule: oldSelf.desiredState != 'DELETED' || self.desiredState == 'DELETED'
+                  message: a deleted preview cannot be reopened
               properties:
                 environmentId:
                   type: string
@@ -103,6 +105,18 @@ spec:
                       passwordEnv:
                         type: string
                         enum: [POSTGRES_PASSWORD, DB_PASSWORD]
+                      resources:
+                        type: object
+                        required: [cpu, memory]
+                        properties:
+                          cpu:
+                            type: string
+                            pattern: '^[1-9][0-9]{0,3}m$'
+                            maxLength: 5
+                          memory:
+                            type: string
+                            pattern: '^[1-9][0-9]{0,3}(Mi|Gi)$'
+                            maxLength: 6
             status:
               type: object
               properties:

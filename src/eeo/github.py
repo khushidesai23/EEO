@@ -35,7 +35,7 @@ async def _installation_token(
     repository_id: int | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     *,
-    clone_only: bool = False,
+    permissions: dict[str, str] | None = None,
 ) -> str:
     """Verify App ownership then mint an in-memory, one-hour installation token."""
     headers = {
@@ -55,8 +55,8 @@ async def _installation_token(
         token_request: dict[str, Any] = (
             {"repository_ids": [repository_id]} if repository_id is not None else {}
         )
-        if clone_only:
-            token_request["permissions"] = {"contents": "read"}
+        if permissions is not None:
+            token_request["permissions"] = permissions
         response = await client.post(
             f"{API}/app/installations/{installation_id}/access_tokens",
             json=token_request,
@@ -73,7 +73,9 @@ async def _installation_token(
 
 async def clone_token(installation_id: int, repository_id: int) -> str:
     """Request only contents access to the registered repository."""
-    return await _installation_token(installation_id, repository_id, clone_only=True)
+    return await _installation_token(
+        installation_id, repository_id, permissions={"contents": "read"},
+    )
 
 
 async def fetch_pull_request(

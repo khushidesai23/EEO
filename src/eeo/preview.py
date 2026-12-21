@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import UUID4, AwareDatetime, Field, StringConstraints, model_validator
 
-from eeo.build_config import ConfigModel, Image, ServiceName
+from eeo.build_config import ConfigModel, Image, Resources, ServiceName, Storage
 
 OWNER = "eeo.dev/environment-owner"
 APP = "eeo.dev/service"
@@ -16,18 +15,6 @@ ROUTED = "eeo.dev/exposed"
 Resource = dict[str, Any]
 EnvKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
 EnvValue = Annotated[str, StringConstraints(max_length=512)]
-
-
-class Storage(ConfigModel):
-    size: Literal["1Gi", "2Gi", "4Gi"]
-    mountPath: str = Field(pattern=r"^/[A-Za-z0-9_/-]+$", max_length=128)
-
-    @model_validator(mode="after")
-    def check_mount(self) -> Self:
-        path = PurePosixPath(self.mountPath)
-        if len(path.parts) < 3 or path.parts[1] not in {"app", "data", "var"}:
-            raise ValueError("Storage must mount below /app, /data or /var")
-        return self
 
 
 class Workload(ConfigModel):
@@ -39,11 +26,19 @@ class Workload(ConfigModel):
     uid: int = Field(default=10001, ge=1, le=65535)
     storage: Storage | None = None
     passwordEnv: Literal["POSTGRES_PASSWORD", "DB_PASSWORD"] | None = None
+    resources: Resources | None = None
 
     @model_validator(mode="after")
     def prevent_plain_password(self) -> Self:
         if {"POSTGRES_PASSWORD", "DB_PASSWORD"} & self.env.keys():
             raise ValueError("Use passwordEnv for the generated preview password")
+        if self.resources is not None:
+            cpu = int(self.resources.cpu[:-1])
+            mem = int(self.resources.memory[:-2])
+            if self.resources.memory.endswith("Gi"):
+                mem *= 1024
+            if cpu > 1000 or mem > 1024:
+                raise ValueError("Preview requests cannot exceed 1 CPU and 1 GiB per service")
         return self
 
 
@@ -123,7 +118,11 @@ def resources(spec: Preview, owner: str) -> list[Resource]:
             },
             "resources": {
                 "limits": {"cpu": "1", "memory": "1Gi", "ephemeral-storage": "512Mi"},
-                "requests": {"cpu": "100m", "memory": "128Mi", "ephemeral-storage": "32Mi"},
+                "requests": {
+                    "cpu": service.resources.cpu if service.resources else "100m",
+                    "memory": service.resources.memory if service.resources else "128Mi",
+                    "ephemeral-storage": "32Mi",
+                },
             },
         }
         pod: Resource = {

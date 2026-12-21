@@ -123,3 +123,17 @@ class BuildRun(Base):
     result: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     failure_code: Mapped[str | None] = mapped_column(String(64))
     failure_log: Mapped[str | None] = mapped_column(Text)
+
+
+class PreviewRequest(Base):
+    __tablename__ = "preview_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(ForeignKey("build_runs.id"), primary_key=True)
+    config: Mapped[dict[str, Any]] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(16), index=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    endpoints: Mapped[dict[str, str] | None] = mapped_column(JSON)
+    feedback_state: Mapped[str | None] = mapped_column(String(16))
+    feedback_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    feedback_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
