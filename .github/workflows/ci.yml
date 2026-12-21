@@ -24,11 +24,13 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked mypy
       - run: uv run --locked pip-audit --skip-editable
-      - run: docker compose up -d --build --wait postgres
+      - run: docker compose up -d --build --wait postgres registry
       - run: uv run --locked alembic upgrade head
       - run: uv run --locked pytest
+        env:
+          EEO_TEST_BUILDS: "1"
       - if: always()
-        run: docker compose down --volumes
+        run: docker compose --profile build down --volumes
 
   secret-scan:
     runs-on: ubuntu-latest

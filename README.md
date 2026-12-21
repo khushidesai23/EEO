@@ -23,6 +23,21 @@ Project routes are disabled until local auth is explicitly enabled with `EEO_ALL
 
 After updating, run migrations before the API or worker: `uv run --locked alembic upgrade head`. Test the P1 integration suite only against a disposable PostgreSQL database.
 
+## P2 builds
+
+Use a dedicated Docker Desktop or Linux Docker engine for trusted local builds. Start the loopback-only registry, validate the manifest, and build a full commit SHA:
+
+```sh
+docker compose up -d registry
+uv run --locked python -m eeo.build schema
+uv run --locked python -m eeo.build validate /path/to/repo/eeo.yaml
+uv run --locked python -m eeo.build build /path/to/repo <full-commit-sha>
+```
+
+Use `build-pr <project-uuid> <pr-number> <full-commit-sha>` for a registered GitHub project. This is a local operator command. The operator approves the exact SHA by invoking it. The command checks that the PR is open and its head belongs to the registered repository, gets a short-lived contents-read token, and checks the head again before recording a successful result. The token is confined to the Git fetch subprocess. PostgreSQL records the attempt, configuration hash, image digests, durations, and bounded logs. A failed or cancelled build produces a failure record instead of a successful result. Use Ctrl+C to cancel. A hard process kill can leave an interrupted attempt in the running state; abandoned registry uploads require manual cleanup.
+
+P2 accepts explicit Dockerfiles and digest-qualified image references in `eeo.yaml`. Repository contexts and Dockerfiles must stay inside the checkout. Config validation rejects unknown fields and dependency cycles. Runtime fields for storage, secret injection, and test jobs are outside P2. Build logs are bounded and scrub common credential formats. Keep secrets out of both the repository and Dockerfile output. Registry traffic stays on loopback, cache reuse is disabled, and Dockerfile `RUN` uses BuildKit's isolated network. Base image pulls still require registry access. Use only trusted inputs with this local builder, which shares the operator's Docker engine and does not enforce hard per-build CPU or memory quotas.
+
 ## Checks
 
 ```sh
@@ -31,6 +46,8 @@ uv run --locked ruff check .
 uv run --locked mypy
 uv run --locked pytest
 ```
+
+To run the Python and Node image acceptance tests, start the registry as above, then run `EEO_TEST_BUILDS=1 uv run --locked pytest tests/integration/test_build.py`. When overriding the registry port, set `EEO_REGISTRY_PORT` and pass the same value to `build --registry-port` or `build-pr --registry-port`.
 
 The integration tests require a disposable PostgreSQL database. CI applies migrations, runs the tests, audits Python dependencies, scans for committed secrets, and scans the PostgreSQL image built by Compose. The image uses a digest-pinned PostgreSQL 16.16 base and applies security updates from its Alpine release. The entrypoint uses Alpine's `su-exec` to switch to the PostgreSQL user. Trivy fails on fixable HIGH or CRITICAL OS and library findings without a CVE ignore list. Use `docker compose build --no-cache postgres` to refresh the Alpine packages locally.
 
@@ -48,6 +65,8 @@ Later phases must verify webhook signatures and deduplicate deliveries, enforce 
 
 ## Status
 
-P0 verification passed locally on PostgreSQL 18.0: tests, Alembic upgrade/downgrade/upgrade, lockfile, lint, type, dependency audit, offline migration SQL, and Compose configuration. The hosted run for `dff1bca` passed `checks` and `secret-scan`. Trivy reported three HIGH findings in Alpine BusyBox packages and five in the upstream `gosu` binary. On the updated image, Trivy 0.69.3 exited 0 with zero fixable HIGH or CRITICAL findings. Alembic upgrade and all 10 tests passed against that image. Hosted verification is pending.
+P0 verification passed locally on PostgreSQL 18.0: tests, Alembic upgrade/downgrade/upgrade, lockfile, lint, type, dependency audit, offline migration SQL, and Compose configuration. The patched PostgreSQL image passed all three jobs in [GitHub CI](https://github.com/khushidesai23/EEO/actions/runs/50781186286). The local Trivy 0.69.3 scan found zero fixable HIGH or CRITICAL findings.
 
-P1 implementation and local acceptance tests are complete; P2 has not started. Against a fresh disposable PostgreSQL 18.0 cluster, all 10 tests passed; the migration upgraded, downgraded to base, and upgraded again. Coverage includes forged HMAC rejection, callback state replay prevention, duplicate delivery handling, stale PR refresh, worker lease recovery/fencing, repository-scoped App tokens, and project membership scope. Ruff, mypy, lockfile validation, and pip-audit also passed. Remaining limits: production OIDC identities are not implemented, and a live GitHub App installation was not exercised. Keep the system local until its auth and deployment phases are complete.
+P1 implementation and local acceptance tests are complete. Against a fresh disposable PostgreSQL 18.0 cluster, all 10 tests passed and the migration upgraded, downgraded to base, and upgraded again. Coverage includes forged HMAC rejection, callback state replay prevention, duplicate delivery handling, stale PR refresh, worker lease recovery and fencing, repository-scoped App tokens, and project membership scope. Production OIDC and live GitHub App installation verification remain pending.
+
+P2 passed local acceptance on Docker Desktop and disposable PostgreSQL 16.16. With `EEO_TEST_BUILDS=1`, pytest passed all 22 tests. Python and Node fixture images were built from the requested Git SHA, pushed to a disposable registry, and run by immutable digest. A later broken commit failed while the previously built images remained usable. Alembic upgraded to P2, downgraded to P1, and upgraded again. Ruff, mypy, pip-audit, the lockfile check, and actionlint passed. PyYAML is pinned for parsing repository manifests, with pinned type stubs for mypy. Hosted P2 CI and a live private-repository build are pending.
