@@ -38,6 +38,31 @@ Use `build-pr <project-uuid> <pr-number> <full-commit-sha>` for a registered Git
 
 P2 accepts explicit Dockerfiles and digest-qualified image references in `eeo.yaml`. Repository contexts and Dockerfiles must stay inside the checkout. Config validation rejects unknown fields and dependency cycles. Runtime fields for storage, secret injection, and test jobs are outside P2. Build logs are bounded and scrub common credential formats. Keep secrets out of both the repository and Dockerfile output. Registry traffic stays on loopback, cache reuse is disabled, and Dockerfile `RUN` uses BuildKit's isolated network. Base image pulls still require registry access. Use only trusted inputs with this local builder, which shares the operator's Docker engine and does not enforce hard per-build CPU or memory quotas.
 
+## P3 local deployment
+
+The local operator reconciles typed `Environment` resources in `eeo-control`. A preview gets an owned namespace, restricted pods, internal Services, a quota, network policies, and optional persistent storage and a generated database password. Traefik routes only exposed services after all Deployments report ready. Setting `spec.desiredState` to `DELETED` removes the route and namespace. Removing the resource itself runs the namespace cleanup finalizer.
+
+Use k3d 5.9.0 with its bundled K3s 1.35.5 and a compatible kubectl. Run these commands in WSL2 from the checkout. They create a dedicated cluster with ingress bound to loopback.
+
+```sh
+k3d cluster create eeo-p3-local -p '127.0.0.1:8080:80@loadbalancer' \
+  --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait
+export KUBECONFIG="$(mktemp)"
+k3d kubeconfig get eeo-p3-local > "$KUBECONFIG"
+kubectl apply -f deploy/environment.yaml
+kubectl apply -f deploy/operator-rbac.yaml
+uv run --locked kopf run -m eeo.preview_operator --namespace eeo-control --standalone
+```
+
+Use the operator service account from `deploy/operator-rbac.yaml` for an in-cluster operator. For the local command, use only a kubeconfig for the dedicated cluster. The test submits synthetic environments directly to the CRD. From another terminal with the same cluster kubeconfig, run:
+
+```sh
+EEO_TEST_K3D=k3d-eeo-p3-local EEO_TEST_INGRESS_PORT=8080 \
+  uv run --locked pytest tests/integration/test_preview.py
+```
+
+The stack is for trusted local workloads. The operator's cluster role can manage resources across namespaces, so use a dedicated cluster. Preview HTTP is loopback only and requires the forwarded port. Keep the default local storage class on the dedicated cluster to reclaim PVC data on deletion. The operator packages are pinned: Kopf manages reconciliation and finalizers, and the Kubernetes client applies resources and queries readiness.
+
 ## Checks
 
 ```sh
@@ -69,4 +94,6 @@ P0 verification passed locally on PostgreSQL 18.0: tests, Alembic upgrade/downgr
 
 P1 implementation and local acceptance tests are complete. Against a fresh disposable PostgreSQL 18.0 cluster, all 10 tests passed and the migration upgraded, downgraded to base, and upgraded again. Coverage includes forged HMAC rejection, callback state replay prevention, duplicate delivery handling, stale PR refresh, worker lease recovery and fencing, repository-scoped App tokens, and project membership scope. Production OIDC and live GitHub App installation verification remain pending.
 
-P2 passed local acceptance on Docker Desktop and disposable PostgreSQL 16.16. With `EEO_TEST_BUILDS=1`, pytest passed all 22 tests. Python and Node fixture images were built from the requested Git SHA, pushed to a disposable registry, and run by immutable digest. A later broken commit failed while the previously built images remained usable. Alembic upgraded to P2, downgraded to P1, and upgraded again. Ruff, mypy, pip-audit, the lockfile check, and actionlint passed. PyYAML is pinned for parsing repository manifests, with pinned type stubs for mypy. Hosted P2 CI and a live private-repository build are pending.
+P2 passed local acceptance on Docker Desktop and disposable PostgreSQL 16.16. With `EEO_TEST_BUILDS=1`, pytest passed all 22 tests. Python and Node fixture images were built from the requested Git SHA, pushed to a disposable registry, and run by immutable digest. A later broken commit failed while the previously built images remained usable. Alembic upgraded to P2, downgraded to P1, and upgraded again. Ruff, mypy, pip-audit, the lockfile check, and actionlint passed. PyYAML is pinned for parsing repository manifests, with pinned type stubs for mypy. All three jobs passed in [hosted P2 CI](https://github.com/khushidesai23/EEO/actions/runs/50789930916). A live private-repository build still requires a configured GitHub App and approved fixture.
+
+P3 is in progress. On a disposable k3d 5.9.0 cluster, the controller ran under its operator service account. The cluster test passed: two synthetic Environment resources returned HTTP 200 on distinct Traefik hosts, their PostgreSQL volumes held separate values, and cross-preview database traffic timed out. Closing one returned HTTP 404 and removed its namespace and persistent volume while the other database remained usable. The separate PostgreSQL and BuildKit regression run passed 25 tests with the existing Starlette warning. Ruff, mypy, actionlint, the lockfile check, and pip-audit passed. The bridge from GitHub PR state and P2 build records to Environment resources, and reporting status back to GitHub, remain open.
