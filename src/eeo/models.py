@@ -14,6 +14,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
 )
@@ -106,3 +107,19 @@ class PullRequestSnapshot(Base):
     state: Mapped[str] = mapped_column(String(16))
     head_sha: Mapped[str] = mapped_column(String(40))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BuildRun(Base):
+    __tablename__ = "build_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    pull_request_number: Mapped[int] = mapped_column(Integer)
+    sha: Mapped[str] = mapped_column(String(40))
+    state: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    config_hash: Mapped[str | None] = mapped_column(String(64))
+    result: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    failure_code: Mapped[str | None] = mapped_column(String(64))
+    failure_log: Mapped[str | None] = mapped_column(Text)

@@ -34,6 +34,8 @@ async def _installation_token(
     installation_id: int,
     repository_id: int | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    clone_only: bool = False,
 ) -> str:
     """Verify App ownership then mint an in-memory, one-hour installation token."""
     headers = {
@@ -50,7 +52,11 @@ async def _installation_token(
         installation = response.json()
         if not isinstance(installation, dict) or installation.get("id") != installation_id:
             raise GitHubAPIError("GitHub installation does not belong to this App")
-        token_request = {"repository_ids": [repository_id]} if repository_id is not None else {}
+        token_request: dict[str, Any] = (
+            {"repository_ids": [repository_id]} if repository_id is not None else {}
+        )
+        if clone_only:
+            token_request["permissions"] = {"contents": "read"}
         response = await client.post(
             f"{API}/app/installations/{installation_id}/access_tokens",
             json=token_request,
@@ -63,6 +69,11 @@ async def _installation_token(
         if not isinstance(token, str) or not token:
             raise GitHubAPIError("GitHub returned an invalid installation token")
         return token
+
+
+async def clone_token(installation_id: int, repository_id: int) -> str:
+    """Request only contents access to the registered repository."""
+    return await _installation_token(installation_id, repository_id, clone_only=True)
 
 
 async def fetch_pull_request(
