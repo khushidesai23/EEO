@@ -1,16 +1,19 @@
 services:
   postgres:
-    image: postgres:16.16-alpine
+    image: eeo-postgres:16.16
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
     environment:
       POSTGRES_DB: eeo
       POSTGRES_USER: eeo
       POSTGRES_PASSWORD: eeo_local_only
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${EEO_POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U eeo -d eeo"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "eeo", "-d", "eeo"]
       interval: 5s
       timeout: 3s
       retries: 10

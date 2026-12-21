@@ -1,0 +1,10 @@
+FROM postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+
+# Apply Alpine security updates and use its packaged privilege-drop helper.
+# The upstream entrypoint calls gosu with a user followed by a command.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache su-exec=0.3-r0 \
+    && sed -i 's/exec gosu postgres /exec \/sbin\/su-exec postgres /' \
+        /usr/local/bin/docker-entrypoint.sh /usr/local/bin/docker-ensure-initdb.sh \
+    && rm /usr/local/bin/gosu /usr/local/bin/su-exec \
+    && su-exec nobody true

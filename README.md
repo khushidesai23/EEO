@@ -8,12 +8,12 @@ Use Python 3.12, uv, and Docker Compose. On Windows, run the commands in WSL2 Ub
 
 ```sh
 uv sync --locked
-docker compose up -d --wait postgres
+docker compose up -d --build --wait postgres
 uv run --locked alembic upgrade head
 uv run --locked uvicorn eeo.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The API serves `/api/v1/health/live`, `/api/v1/health/ready`, and `/openapi.json`, with interactive docs at `/docs`. Readiness checks PostgreSQL and returns 503 if it cannot complete the query within five seconds. If port 5432 is occupied, choose a free loopback host port in Compose and set the matching `EEO_DATABASE_URL`. Use `.env.example` as a template for local overrides. `docker compose down` stops the service and preserves the named volume.
+The API serves `/api/v1/health/live`, `/api/v1/health/ready`, and `/openapi.json`, with interactive docs at `/docs`. Readiness checks PostgreSQL and returns 503 if it cannot complete the query within five seconds. If port 5432 is occupied, set `EEO_POSTGRES_PORT` to a free loopback port and update `EEO_DATABASE_URL` to match. Use `.env.example` as a template for local overrides. `docker compose down` stops the service and preserves the named volume.
 
 ## P1 GitHub integration
 
@@ -32,7 +32,7 @@ uv run --locked mypy
 uv run --locked pytest
 ```
 
-The readiness integration test needs a running disposable PostgreSQL database. CI provisions one, applies migrations, runs the checks, audits Python dependencies, and scans for committed secrets and PostgreSQL image vulnerabilities. `.trivyignore` narrowly records Go standard-library CVEs that Trivy attributes to the upstream image's `gosu` binary. The [gosu maintainers' policy](https://github.com/tianon/gosu/blob/master/SECURITY.md) says findings need call-path analysis; an [upstream image investigation](https://github.com/postgis/docker-postgis/issues/444) reports `govulncheck` found no reachable vulnerable functionality in gosu. OS package findings remain gated. Reassess this exception when the base image or Trivy findings change.
+The integration tests require a disposable PostgreSQL database. CI applies migrations, runs the tests, audits Python dependencies, scans for committed secrets, and scans the PostgreSQL image built by Compose. The image uses a digest-pinned PostgreSQL 16.16 base and applies security updates from its Alpine release. The entrypoint uses Alpine's `su-exec` to switch to the PostgreSQL user. Trivy fails on fixable HIGH or CRITICAL OS and library findings without a CVE ignore list. Use `docker compose build --no-cache postgres` to refresh the Alpine packages locally.
 
 ## Architecture
 
@@ -48,6 +48,6 @@ Later phases must verify webhook signatures and deduplicate deliveries, enforce 
 
 ## Status
 
-P0 verification passed locally on PostgreSQL 18.0: tests, Alembic upgrade/downgrade/upgrade, lockfile, lint, type, dependency audit, offline migration SQL, and Compose configuration. The hosted run for `abe8e6e` passed `checks` and `secret-scan`. The Trivy run for P1 commit `2e3f213` failed before scanning because the container-scan job did not check out the repository, so `.trivyignore` was unavailable. The job now checks out the repository before running Trivy. Hosted CI must rerun to verify this fix.
+P0 verification passed locally on PostgreSQL 18.0: tests, Alembic upgrade/downgrade/upgrade, lockfile, lint, type, dependency audit, offline migration SQL, and Compose configuration. The hosted run for `dff1bca` passed `checks` and `secret-scan`. Trivy reported three HIGH findings in Alpine BusyBox packages and five in the upstream `gosu` binary. On the updated image, Trivy 0.69.3 exited 0 with zero fixable HIGH or CRITICAL findings. Alembic upgrade and all 10 tests passed against that image. Hosted verification is pending.
 
 P1 implementation and local acceptance tests are complete; P2 has not started. Against a fresh disposable PostgreSQL 18.0 cluster, all 10 tests passed; the migration upgraded, downgraded to base, and upgraded again. Coverage includes forged HMAC rejection, callback state replay prevention, duplicate delivery handling, stale PR refresh, worker lease recovery/fencing, repository-scoped App tokens, and project membership scope. Ruff, mypy, lockfile validation, and pip-audit also passed. Remaining limits: production OIDC identities are not implemented, and a live GitHub App installation was not exercised. Keep the system local until its auth and deployment phases are complete.

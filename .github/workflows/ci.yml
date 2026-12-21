@@ -10,20 +10,6 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16.16-alpine
-        env:
-          POSTGRES_DB: eeo
-          POSTGRES_USER: eeo
-          POSTGRES_PASSWORD: eeo_local_only
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U eeo -d eeo"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
     env:
       EEO_DATABASE_URL: postgresql+asyncpg://eeo:eeo_local_only@localhost:5432/eeo
     steps:
@@ -38,8 +24,11 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked mypy
       - run: uv run --locked pip-audit --skip-editable
+      - run: docker compose up -d --build --wait postgres
       - run: uv run --locked alembic upgrade head
       - run: uv run --locked pytest
+      - if: always()
+        run: docker compose down --volumes
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -59,10 +48,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker compose build postgres
       - uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
+        env:
+          TRIVY_IMAGE_SRC: docker
         with:
-          image-ref: postgres:16.16-alpine
-          trivyignores: .trivyignore
+          image-ref: eeo-postgres:16.16
           format: table
           exit-code: "1"
           ignore-unfixed: true
