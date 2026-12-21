@@ -36,7 +36,7 @@ uv run --locked python -m eeo.build build /path/to/repo <full-commit-sha>
 
 Use `build-pr <project-uuid> <pr-number> <full-commit-sha>` for a registered GitHub project. This is a local operator command. The operator approves the exact SHA by invoking it. The command checks that the PR is open and its head belongs to the registered repository, gets a short-lived contents-read token, and checks the head again before recording a successful result. The token is confined to the Git fetch subprocess. PostgreSQL records the attempt, configuration hash, image digests, durations, and bounded logs. A failed or cancelled build produces a failure record instead of a successful result. Use Ctrl+C to cancel. A hard process kill can leave an interrupted attempt in the running state; abandoned registry uploads require manual cleanup.
 
-P2 accepts explicit Dockerfiles and digest-qualified image references in `eeo.yaml`. Repository contexts and Dockerfiles must stay inside the checkout. Config validation rejects unknown fields and dependency cycles. Runtime fields for storage, secret injection, and test jobs are outside P2. Build logs are bounded and scrub common credential formats. Keep secrets out of both the repository and Dockerfile output. Registry traffic stays on loopback, cache reuse is disabled, and Dockerfile `RUN` uses BuildKit's isolated network. Base image pulls still require registry access. Use only trusted inputs with this local builder, which shares the operator's Docker engine and does not enforce hard per-build CPU or memory quotas.
+Builds accept explicit Dockerfiles and digest-qualified image references in `eeo.yaml`. Repository contexts and Dockerfiles must stay inside the checkout. Config validation rejects unknown fields and dependency cycles. Build logs are bounded and scrub common credential formats. Keep secrets out of both the repository and Dockerfile output. Registry traffic stays on loopback, cache reuse is disabled, and Dockerfile `RUN` uses BuildKit's isolated network. Base image pulls still require registry access. Use only trusted inputs with this local builder, which shares the operator's Docker engine and does not enforce hard per-build CPU or memory quotas.
 
 ## P3 local deployment
 
@@ -45,7 +45,10 @@ The local operator reconciles typed `Environment` resources in `eeo-control`. A 
 Use k3d 5.9.0 with its bundled K3s 1.35.5 and a compatible kubectl. Run these commands in WSL2 from the checkout. They create a dedicated cluster with ingress bound to loopback.
 
 ```sh
-k3d cluster create eeo-p3-local -p '127.0.0.1:8080:80@loadbalancer' \
+k3d registry create eeo-p3-registry --port '127.0.0.1:5000' \
+  --image 'registry:3.1.0@sha256:8a7c1aae9db5028cbc1cfe83e5969d270a50e8bc0b72eef3cc5657542ec383c9'
+k3d cluster create eeo-p3-local --registry-use k3d-eeo-p3-registry:5000 \
+  -p '127.0.0.1:8080:80@loadbalancer' \
   --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait
 export KUBECONFIG="$(mktemp)"
 k3d kubeconfig get eeo-p3-local > "$KUBECONFIG"
@@ -54,11 +57,29 @@ kubectl apply -f deploy/operator-rbac.yaml
 uv run --locked kopf run -m eeo.preview_operator --namespace eeo-control --standalone
 ```
 
-Use the operator service account from `deploy/operator-rbac.yaml` for an in-cluster operator. For the local command, use only a kubeconfig for the dedicated cluster. The test submits synthetic environments directly to the CRD. From another terminal with the same cluster kubeconfig, run:
+Use the service accounts from `deploy/operator-rbac.yaml` for separate, scoped kubeconfigs. Locally, use only kubeconfigs for the dedicated cluster. Start the P1 webhook worker and, in a separate process, start the preview bridge with the bridge kubeconfig:
+
+```sh
+docker compose up -d --build --wait postgres
+uv run --locked alembic upgrade head
+# In separate terminals
+uv run --locked python -m eeo.worker
+EEO_PREVIEW_REGISTRY=k3d-eeo-p3-registry:5000 EEO_PREVIEW_PORT=8080 \
+  uv run --locked python -m eeo.preview_bridge
+```
+
+Use one bridge per development cluster. It consumes requests recorded when an operator-approved `build-pr` succeeds. The P1 worker must have an open snapshot for the exact SHA before deployment starts. Every build uses a distinct namespace. A ready preview remains available until its replacement passes the smoke check or the PR closes. A PR closure or expiry removes the preview and volume. For build output, the bridge rewrites the loopback registry address to the k3d registry name while preserving the digest. Start the k3d registry on port 5000 instead of the P2 Compose registry when using this setup.
+
+The preview manifest uses the build schema. Each deployed service requires a port of at least 1024. Optional fields include `uid`, `storage: {size: 1Gi, mountPath: /var/lib/postgresql/data}`, and `passwordEnv: POSTGRES_PASSWORD` or `DB_PASSWORD` for the generated preview password. Use `readiness: {path: /health}` for an HTTP probe and routed smoke check. Without a path, the routed smoke check expects HTTP 200 at `/`. Database Services remain internal.
+
+Set `EEO_PREVIEW_GITHUB_FEEDBACK=1` to enable feedback. The GitHub App needs Checks and Pull requests write permission in addition to the P1/P2 read permissions. Feedback updates an App-owned check for the build and one App-owned PR comment. Failed feedback is retried separately so cleanup can continue. The feedback reports local readiness without posting a public URL.
+
+Run the signed fixture PR lifecycle against a disposable control database and the dedicated cluster. Keep any standalone preview bridge stopped during the test, which drives bridge reconciliation itself:
 
 ```sh
 EEO_TEST_K3D=k3d-eeo-p3-local EEO_TEST_INGRESS_PORT=8080 \
-  uv run --locked pytest tests/integration/test_preview.py
+  EEO_PREVIEW_REGISTRY=k3d-eeo-p3-registry:5000 \
+  uv run --locked pytest tests/integration/test_preview_k3d.py
 ```
 
 The stack is for trusted local workloads. The operator's cluster role can manage resources across namespaces, so use a dedicated cluster. Preview HTTP is loopback only and requires the forwarded port. Keep the default local storage class on the dedicated cluster to reclaim PVC data on deletion. The operator packages are pinned: Kopf manages reconciliation and finalizers, and the Kubernetes client applies resources and queries readiness.
@@ -96,4 +117,6 @@ P1 implementation and local acceptance tests are complete. Against a fresh dispo
 
 P2 passed local acceptance on Docker Desktop and disposable PostgreSQL 16.16. With `EEO_TEST_BUILDS=1`, pytest passed all 22 tests. Python and Node fixture images were built from the requested Git SHA, pushed to a disposable registry, and run by immutable digest. A later broken commit failed while the previously built images remained usable. Alembic upgraded to P2, downgraded to P1, and upgraded again. Ruff, mypy, pip-audit, the lockfile check, and actionlint passed. PyYAML is pinned for parsing repository manifests, with pinned type stubs for mypy. All three jobs passed in [hosted P2 CI](https://github.com/khushidesai23/EEO/actions/runs/50789930916). A live private-repository build still requires a configured GitHub App and approved fixture.
 
-P3 is in progress. On a disposable k3d 5.9.0 cluster, the controller ran under its operator service account. The cluster test passed: two synthetic Environment resources returned HTTP 200 on distinct Traefik hosts, their PostgreSQL volumes held separate values, and cross-preview database traffic timed out. Closing one returned HTTP 404 and removed its namespace and persistent volume while the other database remained usable. The separate PostgreSQL and BuildKit regression run passed 25 tests with the existing Starlette warning. Ruff, mypy, actionlint, the lockfile check, and pip-audit passed. The bridge from GitHub PR state and P2 build records to Environment resources, and reporting status back to GitHub, remain open.
+P3 passed local acceptance on disposable k3d 5.9.0, PostgreSQL, and a local registry. The cluster test used two signed fixture PR events and real BuildKit images. The restricted bridge and operator produced separate Traefik URLs and PostgreSQL volumes. Cross-preview database traffic was blocked. A signed close event removed the first route, namespace, and volume while the second database remained usable. A mocked GitHub API verified that repeating feedback updates the existing App check and comment without creating duplicates.
+
+The [first hosted P3 run](https://github.com/khushidesai23/EEO/actions/runs/50792661388) failed during pytest collection because the unit and cluster test shared a module name. With the cluster test renamed, `EEO_TEST_BUILDS=1 uv run --locked pytest` passed 26 tests with one opt-in k3d test skipped. The k3d test passed separately. Alembic upgrade, downgrade to P2, and re-upgrade passed. Ruff, mypy, actionlint, lockfile validation, and pip-audit passed. Trivy reported zero fixable HIGH or CRITICAL findings on the PostgreSQL test image. Hosted CI for the fix and a live GitHub App run remain pending.
