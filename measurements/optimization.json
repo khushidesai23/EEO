@@ -1,0 +1,242 @@
+{
+  "recorded_at": "2026-12-22T12:08:21.546418+00:00",
+  "host": "Windows-11-10.0.26300-SP0",
+  "logical_cpus": 8,
+  "docker": "28.3.2/8/8120393728",
+  "scope": "7bfb6e20-ef70-47d4-befc-1dd250c5204b",
+  "repetitions": 3,
+  "cold_cache_seconds": 18.843000000008033,
+  "samples": [
+    {
+      "repetition": 0,
+      "changed": "web/main.py",
+      "mode": "full",
+      "sha": "8f3140d33878858492a6054e4c5b34471e279b6b",
+      "seconds": 6.280999999988126,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 0,
+      "changed": "web/main.py",
+      "mode": "optimized",
+      "sha": "8f3140d33878858492a6054e4c5b34471e279b6b",
+      "seconds": 33.14100000000326,
+      "rebuilt": [
+        "web"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 0,
+      "changed": "api/main.py",
+      "mode": "full",
+      "sha": "83cc4861e245ddf66c9606d108528d98b78dfc85",
+      "seconds": 27.797000000005937,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 0,
+      "changed": "api/main.py",
+      "mode": "optimized",
+      "sha": "83cc4861e245ddf66c9606d108528d98b78dfc85",
+      "seconds": 22.202999999994063,
+      "rebuilt": [
+        "api",
+        "web"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 0,
+      "changed": "global.lock",
+      "mode": "full",
+      "sha": "30e000e170acda2bc40f54241458015720c30ff4",
+      "seconds": 89.78100000000268,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 0,
+      "changed": "global.lock",
+      "mode": "optimized",
+      "sha": "30e000e170acda2bc40f54241458015720c30ff4",
+      "seconds": 104.46899999999732,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 1,
+      "changed": "web/main.py",
+      "mode": "full",
+      "sha": "b8dd844e1ab1ca77ec63d05e5240f661d780bca0",
+      "seconds": 19.235000000000582,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 1,
+      "changed": "web/main.py",
+      "mode": "optimized",
+      "sha": "b8dd844e1ab1ca77ec63d05e5240f661d780bca0",
+      "seconds": 22.843999999997322,
+      "rebuilt": [
+        "web"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 1,
+      "changed": "api/main.py",
+      "mode": "full",
+      "sha": "41e24df79960e0457f39d04ef0e63f353d77302b",
+      "seconds": 17.110000000000582,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 1,
+      "changed": "api/main.py",
+      "mode": "optimized",
+      "sha": "41e24df79960e0457f39d04ef0e63f353d77302b",
+      "seconds": 14.437000000005355,
+      "rebuilt": [
+        "api",
+        "web"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 1,
+      "changed": "global.lock",
+      "mode": "full",
+      "sha": "d4c2b4f6c5f497fd121e3c1176bfb6c1d031e260",
+      "seconds": 26.046999999991385,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 1,
+      "changed": "global.lock",
+      "mode": "optimized",
+      "sha": "d4c2b4f6c5f497fd121e3c1176bfb6c1d031e260",
+      "seconds": 14.343000000008033,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 2,
+      "changed": "web/main.py",
+      "mode": "full",
+      "sha": "d0156874fc8854d2c9f7616e2ab16b5407a4e0e6",
+      "seconds": 6.9689999999973224,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 2,
+      "changed": "web/main.py",
+      "mode": "optimized",
+      "sha": "d0156874fc8854d2c9f7616e2ab16b5407a4e0e6",
+      "seconds": 13.046000000002095,
+      "rebuilt": [
+        "web"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 2,
+      "changed": "api/main.py",
+      "mode": "full",
+      "sha": "9e175db36426c46dd5f6479bf9e3615fb5baf5ec",
+      "seconds": 6.75,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 2,
+      "changed": "api/main.py",
+      "mode": "optimized",
+      "sha": "9e175db36426c46dd5f6479bf9e3615fb5baf5ec",
+      "seconds": 12.89100000000326,
+      "rebuilt": [
+        "api",
+        "web"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 2,
+      "changed": "global.lock",
+      "mode": "full",
+      "sha": "e9ac7ace4a755f3ba38bbea12201417dcfd504bd",
+      "seconds": 8.73399999999674,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    },
+    {
+      "repetition": 2,
+      "changed": "global.lock",
+      "mode": "optimized",
+      "sha": "e9ac7ace4a755f3ba38bbea12201417dcfd504bd",
+      "seconds": 27.531999999991967,
+      "rebuilt": [
+        "api",
+        "web",
+        "worker"
+      ],
+      "false_negatives": []
+    }
+  ],
+  "admission_fixture": {
+    "description": "Synthetic capacity 1000m/1000Mi with 600m/100Mi already reserved",
+    "fifo_first_fits": false,
+    "dominant_first_fits": true,
+    "aged_fifo_order_restored": true
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "real disposable k3d acceptance",
+  "cluster": "eeo-p5-optimization",
+  "k3d_version": "5.9.0",
+  "samples": 1,
+  "suspend_seconds": 12.265,
+  "resume_seconds": 8.203,
+  "workload_replicas_before_suspend": 2,
+  "workload_replicas_while_suspended": 0,
+  "persistent_volume_identity_preserved": true,
+  "database_value_before_suspend": 0,
+  "database_value_after_resume": 0,
+  "measurement_method": "Monotonic clock around bridge reconciliation to confirmed state with 2 second polling. PVC identity, zero Deployment replicas, withdrawn route and SQL value asserted by test_preview_k3d.py."
+}

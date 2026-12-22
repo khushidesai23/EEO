@@ -1,0 +1,24 @@
+{
+  "kind": "synthetic discrete-event model",
+  "seed": 42,
+  "capacity": {
+    "cpu_millis": 1000,
+    "memory_mib": 1000
+  },
+  "fifo": {
+    "seed": 42,
+    "requests": 30,
+    "model_seconds": 52,
+    "mean_queue_seconds": 23.233333333333334,
+    "max_queue_seconds": 48,
+    "scheduler_wall_seconds": 0.0031752999930176884
+  },
+  "dominant_with_aging": {
+    "seed": 42,
+    "requests": 30,
+    "model_seconds": 41,
+    "mean_queue_seconds": 16.866666666666667,
+    "max_queue_seconds": 35,
+    "scheduler_wall_seconds": 0.0035081000096397474
+  }
+}
