@@ -139,6 +139,9 @@ class PreviewRequest(Base):
     feedback_attempts: Mapped[int] = mapped_column(Integer, default=0)
     feedback_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     desired_state: Mapped[str] = mapped_column(String(16), default="ACTIVE")
+    control_version: Mapped[int] = mapped_column(Integer, default=0)
+    admitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason_code: Mapped[str | None] = mapped_column(String(64))
 
 
 class AuditEvent(Base):

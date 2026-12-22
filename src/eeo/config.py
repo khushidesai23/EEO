@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     oidc_jwks_url: str | None = None
     preview_image_prefixes: tuple[str, ...] = ()
     metrics_token: SecretStr | None = None
+    capacity_cpu_millis: int = Field(default=8000, ge=1)
+    capacity_memory_mib: int = Field(default=16384, ge=1)
+    capacity_storage_gib: int = Field(default=64, ge=1)
+    capacity_environments: int = Field(default=8, ge=1)
 
     @property
     def sqlalchemy_database_url(self) -> URL:
