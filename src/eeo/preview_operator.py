@@ -165,6 +165,7 @@ def reconcile(api: Any, preview: Preview, owner: str, observed: Any) -> Resource
         "apiVersion": "v1", "kind": "Namespace",
         "metadata": {"name": namespace, "labels": {
             OWNER: owner, "eeo.dev/project": str(preview.projectId),
+            "eeo.dev/managed-by": "preview-operator",
             "pod-security.kubernetes.io/enforce": "restricted",
         }},
     }, owner)

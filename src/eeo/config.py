@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
     preview_image_prefixes: tuple[str, ...] = ()
+    metrics_token: SecretStr | None = None
 
     @property
     def sqlalchemy_database_url(self) -> URL:

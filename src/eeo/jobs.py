@@ -17,6 +17,7 @@ from eeo.github import fetch_pull_request
 from eeo.models import Installation, Job, PullRequestSnapshot, Repository
 
 logger = structlog.get_logger(__name__)
+MAX_ATTEMPTS = 8
 
 
 class LeaseLost(RuntimeError):
@@ -42,6 +43,12 @@ async def claim_next_job(
     )
     if job is None:
         return None
+    if job.attempts >= MAX_ATTEMPTS:
+        job.state = "failed"
+        job.lease_owner = None
+        job.lease_until = None
+        await session.flush()
+        return None
     job.state = "running"
     job.attempts += 1
     job.fence += 1
@@ -64,6 +71,7 @@ async def finish_job(
             Job.state == "running",
             Job.lease_owner == owner,
             Job.fence == fence,
+            Job.lease_until > datetime.now(UTC),
         )
         .values(state=state, lease_owner=None, lease_until=None)
     )
@@ -84,6 +92,7 @@ async def process_one_job(
     async with sessions() as session:
         job = await claim_next_job(session, owner)
         if job is None:
+            await session.commit()
             return False
         job_id, fence, payload = job.id, job.fence, dict(job.payload)
         await session.commit()
@@ -118,8 +127,10 @@ async def process_one_job(
                 stored_job is not None
                 and stored_job.fence == fence
                 and stored_job.lease_owner == owner
+                and stored_job.lease_until is not None
+                and stored_job.lease_until > datetime.now(UTC)
             ):
-                if stored_job.attempts >= 8:
+                if stored_job.attempts >= MAX_ATTEMPTS:
                     await finish_job(session, job_id, owner, fence, "failed")
                 else:
                     delay = min(300, 2 ** min(stored_job.attempts, 8))
@@ -130,6 +141,7 @@ async def process_one_job(
         logger.warning(
             "pull request job attempt failed",
             job_id=str(job_id),
+            request_id=payload.get("request_id"),
             error_type=type(exc).__name__,
         )
         return True
@@ -162,4 +174,7 @@ async def process_one_job(
         )
         await finish_job(session, job_id, owner, fence, "done")
         await session.commit()
+    logger.info(
+        "pull_request_job_completed", job_id=str(job_id), request_id=payload.get("request_id"),
+    )
     return True

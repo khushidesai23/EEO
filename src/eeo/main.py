@@ -1,16 +1,20 @@
 """FastAPI application entry point."""
 
 import logging
+import uuid
 from asyncio import timeout
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import structlog
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
 from sqlalchemy import text
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.responses import Response
 
 from eeo.config import get_settings
 from eeo.db import engine
+from eeo.metrics import router as metrics_router
 from eeo.product import router as product_router
 from eeo.projects import router as project_router
 from eeo.webhooks import router as webhook_router
@@ -43,6 +47,16 @@ app = FastAPI(title="EEO Control API", version="0.1.0", lifespan=lifespan)
 app.include_router(webhook_router)
 app.include_router(project_router)
 app.include_router(product_router)
+app.include_router(metrics_router)
+
+
+@app.middleware("http")
+async def correlate(request: Request, call_next: RequestResponseEndpoint) -> Response:
+    request_id = uuid.uuid4().hex
+    with structlog.contextvars.bound_contextvars(request_id=request_id):
+        response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    return response
 
 
 @app.get("/api/v1/health/live", tags=["health"])

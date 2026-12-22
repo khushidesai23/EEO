@@ -8,6 +8,7 @@ import json
 from datetime import UTC, datetime
 from typing import Annotated
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -19,6 +20,7 @@ from eeo.models import Installation, Job, Repository, WebhookDelivery
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
 MAX_PAYLOAD_BYTES = 1_000_000
+logger = structlog.get_logger(__name__)
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 
@@ -125,18 +127,20 @@ async def receive_github_webhook(request: Request, session: Session) -> Response
     if delivery_id_row is None:
         await session.rollback()
         return Response(status_code=202)
-    session.add(
-        Job(
+    job = Job(
             delivery_id=delivery_id_row,
             kind="pull_request",
             payload={
                 "repository_id": repository_id,
                 "installation_id": installation_id,
                 "pull_request_number": pull_request_number,
+                "request_id": structlog.contextvars.get_contextvars().get("request_id"),
             },
             dedupe_key=f"github-delivery:{delivery_id}",
             run_after=now,
-        )
     )
+    session.add(job)
+    await session.flush()
     await session.commit()
+    logger.info("github_pull_request_queued", job_id=str(job.id), delivery_id=delivery_id)
     return Response(status_code=202)

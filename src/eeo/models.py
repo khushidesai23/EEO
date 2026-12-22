@@ -123,6 +123,7 @@ class BuildRun(Base):
     result: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     failure_code: Mapped[str | None] = mapped_column(String(64))
     failure_log: Mapped[str | None] = mapped_column(Text)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PreviewRequest(Base):
