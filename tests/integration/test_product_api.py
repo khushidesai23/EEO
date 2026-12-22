@@ -117,7 +117,7 @@ def test_manual_preview_idempotency_roles_and_lifecycle(monkeypatch: pytest.Monk
         stale = http.portal.call(snapshot, uuid.UUID(replacement_id))
         close = http.delete(
             f"/api/v1/environments/{replacement_id}",
-            headers=header | {"Idempotency-Key": "fixture-close-1"},
+            headers=header | {"Idempotency-Key": uuid.uuid4().hex},
         )
         assert close.status_code == 202 and close.json()["desired_state"] == "DELETED"
         assert http.portal.call(transition, stale, "ready") == "closing"
