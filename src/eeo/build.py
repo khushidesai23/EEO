@@ -176,6 +176,7 @@ def checked_path(root: Path, path: str, *, directory: bool = False) -> Path:
 def image_cache_key(
     checkout: Path, context: Path, dockerfile: Path, scope: uuid.UUID,
     config_hash: str, builder: str,
+    config: BuildConfig | None = None, service: str | None = None,
 ) -> str | None:
     """Cache only a bounded Dockerfile subset with immutable external inputs."""
     if any(checkout.rglob("*.dockerignore")):
@@ -195,11 +196,26 @@ def image_cache_key(
     ):
         return None
     digest = hashlib.sha256(json.dumps([
-        "eeo-image-cache-v1", str(scope), config_hash, builder,
+        "eeo-image-cache-v2", str(scope), config_hash, builder,
         context.relative_to(checkout).as_posix(), dockerfile.relative_to(checkout).as_posix(),
     ]).encode())
+    contexts: dict[str, Path] = {}
+    needed = {service} if service else set()
+    if config is not None and service is not None:
+        contexts = {name: checkout / entry.build.context
+                    for name, entry in config.services.items() if entry.build is not None}
+        for name in reversed(config.build_order()):
+            if name in needed:
+                needed.update(config.services[name].dependsOn)
     for path in sorted(checkout.rglob("*")):
         if path.is_file():
+            owners = {name for name, root in contexts.items() if path.is_relative_to(root)}
+            global_input = (
+                not owners or "lock" in path.name.lower()
+                or path.name in {"Dockerfile", "eeo.yaml", "requirements.txt"}
+            )
+            if contexts and not global_input and not owners.intersection(needed):
+                continue
             data = path.read_bytes()
             digest.update(json.dumps([
                 path.relative_to(checkout).as_posix(), path.stat().st_mode & 0o777,
@@ -266,6 +282,7 @@ async def build_revision(
                 if reuse_images and namespace is not None:
                     key = await asyncio.to_thread(image_cache_key,
                         checkout, context, dockerfile, namespace, config_hash, builder,
+                        config, name,
                     )
                 if key is not None:
                     base = next(line for line in dockerfile.read_text().splitlines()

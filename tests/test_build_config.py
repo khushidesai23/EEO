@@ -108,3 +108,26 @@ def test_cache_key_inputs_and_unsafe_dockerfiles(tmp_path: Path) -> None:
     assert key() is None
     dockerfile.write_text("FROM example/image@sha256:" + "a" * 64 + "\nRUN date\n")
     assert key() is None
+
+
+def test_selective_cache_follows_dependency_graph(tmp_path: Path) -> None:
+    config = impact_config()
+    for name, service in config.services.items():
+        root = tmp_path / service.build.context
+        root.mkdir()
+        (root / "Dockerfile").write_text("FROM image@sha256:" + "a" * 64 + "\nCOPY . /app\n")
+        (root / "source").write_text(name)
+    scope = uuid4()
+
+    def keys():
+        return {name: image_cache_key(
+            tmp_path, tmp_path / entry.build.context,
+            tmp_path / entry.build.context / "Dockerfile", scope, "config", "builder", config, name,
+        ) for name, entry in config.services.items()}
+
+    before = keys()
+    (tmp_path / "backend" / "source").write_text("changed")
+    after = keys()
+    assert {name for name in before if before[name] != after[name]} == {"api", "web"}
+    (tmp_path / "shared.txt").write_text("global")
+    assert all(value != after[name] for name, value in keys().items())
