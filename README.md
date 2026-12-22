@@ -172,6 +172,10 @@ Reservations persist across bridge restarts. Failure releases capacity after con
 namespace deletion. Suspension releases compute after observed zero replicas while retaining
 storage accounting. Kubernetes continues to schedule individual pods.
 
+Requests must also fit the existing namespace quota of 2 CPU, 4 GiB memory, and 16 GiB
+storage. A final regression test verified rejection against this quota even when the total
+cluster budget had room. The backup/restore drill passed on the final schema.
+
 Maintainers can call `POST /api/v1/environments/{id}/suspend` and `/resume`, or use
 the dashboard controls. Both require a project-scoped idempotency key. Suspension starts
 from READY and resume starts from SUSPENDED, which prevents overlapping transitions.

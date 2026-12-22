@@ -86,8 +86,10 @@ async def admit(identity: uuid.UUID) -> bool:
         ], capacity, now)
         for key in ordered:
             item, project, required = pending[key]
-            if (required.cpu > capacity.cpu or required.memory > capacity.memory
-                    or required.storage > capacity.storage):
+            # Match the per-namespace ResourceQuota rendered by eeo.preview.
+            if (required.cpu > min(capacity.cpu, 2000)
+                    or required.memory > min(capacity.memory, 4096)
+                    or required.storage > min(capacity.storage, 16)):
                 item.state = "failed"
                 item.reason_code = "capacity_exceeded"
                 continue

@@ -52,6 +52,20 @@ def test_concurrent_admission_and_suspend_release(monkeypatch) -> None:
                                       .values(state="suspended", desired_state="SUSPENDED",
                                               admitted_at=None, submitted_at=now))
             assert await admission.admit(waiting)
+            async with session_factory.begin() as session:
+                await session.execute(update(PreviewRequest).where(PreviewRequest.id.in_(ids))
+                                      .values(state="closed", admitted_at=None))
+                oversized = config | {"services": {name: {
+                    "image": "example/app@sha256:" + "a" * 64,
+                    "resources": {"cpu": "1000m", "memory": "128Mi"},
+                } for name in ("one", "two", "three")}}
+                await session.execute(update(PreviewRequest).where(PreviewRequest.id == admitted)
+                                      .values(state="queued", config=oversized, submitted_at=None,
+                                              desired_state="ACTIVE"))
+            assert not await admission.admit(admitted)
+            async with session_factory() as session:
+                rejected = await session.get(PreviewRequest, admitted)
+                assert rejected.state == "failed" and rejected.reason_code == "capacity_exceeded"
         finally:
             async with session_factory.begin() as session:
                 await session.execute(update(PreviewRequest).where(PreviewRequest.id.in_(ids))
