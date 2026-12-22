@@ -145,6 +145,38 @@ class BuildConfig(ConfigModel):
         except CycleError as exc:
             raise ValueError(f"Service dependency cycle: {' -> '.join(exc.args[1])}") from exc
 
+    def impacted_services(self, changed_paths: list[str]) -> tuple[str, ...]:
+        """Return affected services and their dependents in dependency order.
+
+        Callers must supply both old and new paths for renames. Unknown inputs
+        invalidate the entire graph because shared inputs may affect any service.
+        """
+        order = self.build_order()
+        affected: set[str] = set()
+        for raw in changed_paths:
+            path = PurePosixPath(raw)
+            if (
+                not raw or path.is_absolute() or ".." in path.parts
+                or any(char in raw for char in "\\:\0")
+            ):
+                raise ValueError("Changed paths must be relative repository paths")
+            if path.name in {"eeo.yaml", "Dockerfile", ".dockerignore"} or (
+                "lock" in path.name.lower() or path.name == "requirements.txt"
+            ):
+                return order
+            owners = {
+                name for name, service in self.services.items()
+                if service.build is not None
+                and path.is_relative_to(PurePosixPath(service.build.context))
+            }
+            if not owners:
+                return order
+            affected.update(owners)
+        for name in order:
+            if affected.intersection(self.services[name].dependsOn):
+                affected.add(name)
+        return tuple(name for name in order if name in affected)
+
 
 def load_config(path: Path) -> BuildConfig:
     with path.open("rb") as stream:

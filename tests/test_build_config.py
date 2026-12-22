@@ -42,3 +42,45 @@ def test_logs_redact_common_credentials() -> None:
     assert clean_log(b"token=example\nhttps://user:key@github.com\n\x1b[31mred") == (
         "token= [redacted]\nhttps://[redacted]@github.com\nred"
     )
+
+
+def impact_config() -> BuildConfig:
+    return BuildConfig.model_validate({
+        "apiVersion": "eeo.dev/v1alpha1", "project": "fixture",
+        "services": {
+            "api": {"build": {"context": "backend"}},
+            "web": {"build": {"context": "frontend"}, "dependsOn": ["api"]},
+            "worker": {"build": {"context": "worker"}},
+        },
+    })
+
+
+def test_impact_propagates_to_dependents() -> None:
+    config = impact_config()
+    assert config.impacted_services(["backend/app.py"]) == ("api", "web")
+    assert config.impacted_services(["frontend/app.ts"]) == ("web",)
+    assert config.impacted_services([]) == ()
+
+
+@pytest.mark.parametrize("path", [
+    "shared/helpers.py", "backend-other/app.py", "eeo.yaml", "frontend/package-lock.json",
+    "backend/requirements.txt", "frontend/.dockerignore", "backend/Dockerfile",
+])
+def test_unknown_and_global_changes_rebuild_all(path: str) -> None:
+    config = impact_config()
+    assert config.impacted_services([path]) == config.build_order()
+
+
+@pytest.mark.parametrize("path", ["", "../outside", "/outside", "C:/outside", "a\\b"])
+def test_impact_rejects_invalid_paths(path: str) -> None:
+    with pytest.raises(ValueError, match="relative repository paths"):
+        impact_config().impacted_services([path])
+
+
+def test_overlapping_contexts_and_rename_paths() -> None:
+    config = impact_config()
+    config.services["worker"].build.context = "."  # type: ignore[union-attr]
+    assert set(config.impacted_services(["frontend/app.ts"])) == {"web", "worker"}
+    assert set(config.impacted_services(["backend/old.py", "worker/new.py"])) == set(
+        config.services
+    )

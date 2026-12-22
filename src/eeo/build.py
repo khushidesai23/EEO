@@ -250,6 +250,9 @@ def main() -> int:
     sub.add_parser("schema")
     validate = sub.add_parser("validate")
     validate.add_argument("config", type=Path)
+    impact = sub.add_parser("impact", help="List affected services from repository diff paths")
+    impact.add_argument("config", type=Path)
+    impact.add_argument("paths", nargs="*")
     build = sub.add_parser("build")
     build.add_argument("repository")
     build.add_argument("sha")
@@ -267,6 +270,8 @@ def main() -> int:
             print(schema_json())
         elif args.command == "validate":
             print(json.dumps(load_config(args.config).build_order()))
+        elif args.command == "impact":
+            print(json.dumps(load_config(args.config).impacted_services(args.paths)))
         elif args.command == "build":
             source = args.repository
             if not GITHUB.fullmatch(source):

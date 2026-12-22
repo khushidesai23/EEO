@@ -128,6 +128,26 @@ The drill dumps the control database, restores into a new database, compares the
 
 CI runs a dedicated k3d job that restarts the operator during deployment and deletion, then tests orphan cleanup. The local equivalent uses the P3 integration test command with `EEO_TEST_RESTART_OPERATOR=1` and the operator stopped before the test starts. The test starts and stops its own controller process. Use a fresh control database for each suite run.
 
+## P6 optimization work
+
+Dependency impact inspection is available through the build CLI. Supply repository-relative
+paths from a Git diff, including both paths for a rename:
+
+```sh
+uv run --locked python -m eeo.build impact /path/to/repo/eeo.yaml backend/app.py
+```
+
+The result contains directly affected services and their transitive dependents in build
+order. Unknown paths, manifest changes, Dockerfiles, Docker ignore rules, and lockfiles
+conservatively select the entire graph. Overlapping contexts select all matching services.
+An empty diff selects no services. The command reports impact only. Build execution still
+performs full builds with cache reuse disabled.
+
+P6 remains in progress. Cache reuse, resource admission, suspend/resume, reproducible
+baseline comparisons, and persistent database verification across resume are pending.
+The impact/configuration suite passed 23 tests with the pinned virtual environment using
+`.venv\Scripts\python -m pytest -q tests/test_build_config.py`. Ruff and mypy passed.
+
 ## Checks
 
 ```sh
