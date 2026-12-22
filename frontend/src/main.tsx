@@ -204,14 +204,25 @@ function App() {
             onClick={() => void more()}>Load more</button>}
         </section>}
         {preview && <section className="panel details">
+          {preview.reason_code && <p role="status">{preview.reason_code === "capacity_wait"
+            ? "Waiting for available capacity."
+            : "This preview exceeds the configured capacity."}</p>}
           <div className="heading">
             <div><h2>Preview details</h2><code>{preview.sha}</code></div>
             <div className="actions">
+              {preview.state === "ready" && preview.desired_state === "ACTIVE" &&
+                <button disabled={busy} onClick={() => void mutate(
+                  "POST", `/environments/${preview.id}/suspend`,
+                )}>Suspend</button>}
+              {preview.state === "suspended" && preview.desired_state === "SUSPENDED" &&
+                <button disabled={busy} onClick={() => void mutate(
+                  "POST", `/environments/${preview.id}/resume`,
+                )}>Resume</button>}
               {preview.state === "failed" && preview.desired_state === "ACTIVE" &&
                 <button disabled={busy} onClick={() => void mutate(
                   "POST", `/environments/${preview.id}/retry`,
                 )}>Retry</button>}
-              {preview.desired_state === "ACTIVE" && preview.state !== "closed" &&
+              {preview.desired_state !== "DELETED" && preview.state !== "closed" &&
                 <button className="secondary danger" disabled={busy}
                   onClick={() => setConfirm(preview.id)}>Delete preview</button>}
             </div>

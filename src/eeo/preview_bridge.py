@@ -19,6 +19,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql import ColumnElement
 
+from eeo.admission import admit
 from eeo.build_config import BuildConfig
 from eeo.db import session_factory
 from eeo.models import (
@@ -72,7 +73,8 @@ def desired(target: Target, registry: str) -> Preview:
             raise ValueError("TCP readiness must check the service port")
     return Preview.model_validate({
         "environmentId": target.request.id, "projectId": target.build.project_id,
-        "generation": 1, "desiredState": "ACTIVE",
+        "generation": 1, "desiredState": target.request.desired_state,
+        "controlVersion": target.request.control_version,
         "services": services, "jobs": config.jobs, "expiresAt": expiration(target, config),
     })
 
@@ -105,6 +107,20 @@ def cluster_state(api: Any, preview_id: uuid.UUID, project: uuid.UUID,
         raise ValueError("Existing preview has different ownership")
     status = obj.get("status", {})
     phase = status.get("phase")
+    if not close and spec is not None:
+        if current.get("controlVersion", 0) > spec.controlVersion:
+            return "STALE"
+        if current["desiredState"] == "DELETED":
+            return "DELETING"
+        if current["desiredState"] != spec.desiredState:
+            api.patch_namespaced_custom_object(*CR, name, {
+                "metadata": {"resourceVersion": obj["metadata"]["resourceVersion"]},
+                "spec": {"desiredState": spec.desiredState,
+                         "controlVersion": spec.controlVersion},
+            }, _request_timeout=10)
+            return "SUSPENDING" if spec.desiredState == "SUSPENDED" else "PROVISIONING"
+    if not close and status.get("observedControlVersion", 0) != current.get("controlVersion", 0):
+        return "PROVISIONING"
     if close and phase == "DELETED":
         api.delete_namespaced_custom_object(
             *CR, name, body={"preconditions": {"uid": obj["metadata"]["uid"]}}, _request_timeout=10,
@@ -118,7 +134,7 @@ def cluster_state(api: Any, preview_id: uuid.UUID, project: uuid.UUID,
         return "DELETING"
     if phase == "READY" and status.get("observedGeneration") == current["generation"]:
         return "READY"
-    if phase in {"FAILED", "DELETING", "DELETED"}:
+    if phase in {"FAILED", "SUSPENDING", "SUSPENDED", "DELETING", "DELETED"}:
         return str(phase)
     return "PROVISIONING"
 
@@ -146,12 +162,14 @@ async def smoke(preview: Preview, port: int) -> dict[str, str] | None:
 async def transition(item: PreviewRequest, state: str, **fields: Any) -> str:
     if item.state != state:
         fields.update(state=state, feedback_attempts=0, feedback_after=None)
+    fields.setdefault("state", state)
     if fields:
         async with session_factory.begin() as session:
             saved = await session.scalar(
                 update(PreviewRequest).where(
                     PreviewRequest.id == item.id, PreviewRequest.state == item.state,
                     PreviewRequest.desired_state == item.desired_state,
+                    PreviewRequest.control_version == item.control_version,
                 ).values(**fields).returning(PreviewRequest.id)
             )
             if saved is None:
@@ -183,9 +201,16 @@ async def reconcile(target: Target, api: Any, registry: str, port: int) -> str:
             return await transition(item, "failed")
     if close:
         phase = await asyncio.to_thread(cluster_state, api, item.id, build.project_id, None, True)
-        return await transition(item, "closed" if phase == "DELETED" else "closing", endpoints={})
+        return await transition(item, "closed" if phase == "DELETED" else "closing", endpoints={},
+                                **({"admitted_at": None} if phase == "DELETED" else {}))
     if item.state == "failed":
         return "failed"
+    if item.state == "failing":
+        phase = await asyncio.to_thread(cluster_state, api, item.id, build.project_id, None, True)
+        return await transition(
+            item, "failed" if phase == "DELETED" else "failing", endpoints={},
+            **({"admitted_at": None, "submitted_at": None} if phase == "DELETED" else {}),
+        )
     if item.state == "queued" and build.pull_request_number is not None and (
         pr is None or pr.head_sha != build.sha
     ):
@@ -198,10 +223,19 @@ async def reconcile(target: Target, api: Any, registry: str, port: int) -> str:
         spec = desired(target, registry)
     except (KeyError, TypeError, ValueError):
         return await transition(item, "failed")
+    if item.state in {"queued", "resuming"} and not await admit(item.id):
+        return item.state
     phase = await asyncio.to_thread(
         cluster_state, api, item.id, build.project_id,
-        spec if item.state == "queued" else None, False,
+        spec, False,
     )
+    if phase == "STALE":
+        return item.state
+    if item.desired_state == "SUSPENDED" and phase in {"SUSPENDING", "SUSPENDED"}:
+        return await transition(
+            item, "suspended" if phase == "SUSPENDED" else "suspending", endpoints={},
+            **({"admitted_at": None} if phase == "SUSPENDED" else {}),
+        )
     if phase == "DELETED":
         return await transition(item, "closed", endpoints={})
     if phase == "READY":
@@ -211,14 +245,13 @@ async def reconcile(target: Target, api: Any, registry: str, port: int) -> str:
                 return "ready"
             return await transition(item, "ready", endpoints=endpoints)
     if phase == "FAILED":
-        # The operator has withdrawn the route. Keep the failed Job available for diagnostics.
-        return await transition(item, "failed", endpoints={})
+        return await transition(item, "failing", endpoints={})
     if phase == "MISSING" or (
-        item.state != "ready" and item.submitted_at is not None
+        item.state not in {"ready", "suspended"} and item.submitted_at is not None
         and now - item.submitted_at > timedelta(minutes=5)
     ):
         await asyncio.to_thread(cluster_state, api, item.id, build.project_id, None, True)
-        return await transition(item, "failed", endpoints={})
+        return await transition(item, "failing", endpoints={})
     if item.state == "ready":
         return await transition(item, "provisioning", submitted_at=now, endpoints={})
     return await transition(item, "provisioning", submitted_at=item.submitted_at or now)

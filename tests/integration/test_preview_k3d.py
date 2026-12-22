@@ -23,8 +23,9 @@ from eeo.config import Settings
 from eeo.db import engine, session_factory
 from eeo.jobs import process_one_job
 from eeo.main import app
-from eeo.models import Installation, Project, Repository
+from eeo.models import Installation, Project, ProjectMembership, Repository
 from eeo.preview import OWNER
+from eeo.product import change
 from eeo.reliability import MANAGED, MANAGER, orphan_namespaces
 
 WEB = (
@@ -175,6 +176,9 @@ def test_two_previews_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             session.add(project)
             await session.flush()
             project_id = project.id
+            session.add(ProjectMembership(
+                project_id=project_id, user_id="cluster-fixture", role="maintainer",
+            ))
         for number in state_by_pr:
             await deliver(number, "opened")
             await build_records.build_pull_request(project_id, number, sha, registry_port, 120)
@@ -217,6 +221,23 @@ def test_two_previews_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
                           "-h", f"db.{namespaces[1 - index]}.svc.cluster.local", check=False)
             assert "no response" in output
             assert await status(urls[index].removeprefix("http://")) == 200
+        for action, expected in (("suspend", "suspended"), ("resume", "ready")):
+            async with session_factory() as session:
+                await change(action, envs[0], session, "cluster-fixture", uuid.uuid4().hex)
+            started = time.monotonic()
+            await await_state(envs[0], expected)
+            print(json.dumps({"operation": action, "seconds": time.monotonic() - started}))
+            assert kube("-n", namespaces[0], "get", "pvc", "db-data",
+                        "-o", "jsonpath={.spec.volumeName}") == volumes[0]
+            if action == "suspend":
+                assert await status(urls[0].removeprefix("http://")) == 404
+                replicas = json.loads(kube("-n", namespaces[0], "get", "deploy", "-o", "json"))
+                assert all(item["spec"]["replicas"] == 0 for item in replicas["items"])
+            else:
+                assert sql(namespaces[0], "SELECT value FROM sample") == "0"
+        async with session_factory() as session:
+            await change("suspend", envs[0], session, "cluster-fixture", uuid.uuid4().hex)
+        await await_state(envs[0], "suspended")
         first_pr = selected[0].build.pull_request_number
         state_by_pr[first_pr] = "closed"
         await deliver(first_pr, "closed")

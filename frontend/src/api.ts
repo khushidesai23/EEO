@@ -5,10 +5,11 @@ export type Preview = {
   sha: string;
   pull_request_number: number | null;
   state: string;
-  desired_state: "ACTIVE" | "DELETED";
+  desired_state: "ACTIVE" | "SUSPENDED" | "DELETED";
   requested_at: string;
   expires_at: string;
   endpoints: Record<string, string>;
+  reason_code: string | null;
 };
 export type PreviewPage = { items: Preview[]; next_cursor: string | null };
 export type AuditEvent = {

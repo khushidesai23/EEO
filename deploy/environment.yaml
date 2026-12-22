@@ -55,7 +55,15 @@ spec:
                   maximum: 2147483647
                 desiredState:
                   type: string
-                  enum: [ACTIVE, DELETED]
+                  enum: [ACTIVE, SUSPENDED, DELETED]
+                controlVersion:
+                  type: integer
+                  default: 0
+                  minimum: 0
+                  maximum: 2147483647
+                  x-kubernetes-validations:
+                    - rule: self >= oldSelf
+                      message: controlVersion cannot move backwards
                 expiresAt:
                   type: string
                   format: date-time
@@ -162,7 +170,9 @@ spec:
                   type: integer
                 phase:
                   type: string
-                  enum: [PROVISIONING, READY, FAILED, DELETING, DELETED]
+                  enum: [PROVISIONING, READY, FAILED, SUSPENDING, SUSPENDED, DELETING, DELETED]
+                observedControlVersion:
+                  type: integer
                 namespace:
                   type: string
                 endpoints:

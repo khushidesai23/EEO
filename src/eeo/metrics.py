@@ -20,7 +20,10 @@ router = APIRouter(tags=["operations"])
 Session = Annotated[AsyncSession, Depends(get_session)]
 JOB_STATES = ("queued", "running", "done", "failed")
 BUILD_STATES = ("running", "done", "failed", "cancelled")
-PREVIEW_STATES = ("queued", "provisioning", "ready", "failed", "closing", "closed")
+PREVIEW_STATES = (
+    "queued", "provisioning", "ready", "suspending", "suspended", "resuming",
+    "failing", "failed", "closing", "closed",
+)
 
 
 def gauge(name: str, counts: dict[str, int], states: tuple[str, ...]) -> list[str]:

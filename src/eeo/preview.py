@@ -53,7 +53,8 @@ class Preview(ConfigModel):
     environmentId: UUID4
     projectId: UUID4
     generation: int = Field(ge=1, le=2147483647)
-    desiredState: Literal["ACTIVE", "DELETED"]
+    desiredState: Literal["ACTIVE", "SUSPENDED", "DELETED"]
+    controlVersion: int = Field(default=0, ge=0, le=2147483647)
     expiresAt: AwareDatetime | None = None
     services: dict[ServiceName, Workload] = Field(min_length=1, max_length=8)
     jobs: dict[Literal["migrate", "seed"], InitJob] = Field(default_factory=dict, max_length=2)

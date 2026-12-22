@@ -153,10 +153,36 @@ def reconcile(api: Any, preview: Preview, owner: str, observed: Any) -> Resource
     ingress_path = path("networking.k8s.io/v1", "Ingress", namespace, "preview")
     status: Resource = {
         "observedGeneration": preview.generation, "namespace": namespace, "endpoints": {},
+        "observedControlVersion": preview.controlVersion,
     }
     if preview.closing(datetime.now(UTC)):
         delete_owned(api, ingress_path, owner)
         status["phase"] = "DELETED" if delete_owned(api, ns_path, owner) else "DELETING"
+        return status
+
+    if preview.desiredState == "SUSPENDED":
+        route_removed = delete_owned(api, ingress_path, owner)
+        stopped = route_removed
+        deployments = {
+            obj["metadata"]["name"]: obj for obj in resources(preview, owner)
+            if obj["kind"] == "Deployment"
+        }
+        for name in sorted(preview.services):
+            endpoint = path("apps/v1", "Deployment", namespace, name)
+            current = request(api, endpoint, "GET", missing_ok=True)
+            if current is None:
+                continue
+            require_owner(current, owner)
+            rendered = deployments[name]
+            rendered["spec"]["replicas"] = 0
+            apply_resource(api, rendered, owner)
+            info = current.get("status", {})
+            stopped = stopped and (
+                current["spec"].get("replicas") == 0
+                and info.get("observedGeneration", 0) >= current["metadata"]["generation"]
+                and info.get("replicas", 0) == 0
+            )
+        status["phase"] = "SUSPENDED" if stopped else "SUSPENDING"
         return status
 
     if observed.get("observedGeneration") != preview.generation:

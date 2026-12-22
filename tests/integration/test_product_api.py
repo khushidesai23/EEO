@@ -102,6 +102,25 @@ def test_manual_preview_idempotency_roles_and_lifecycle(monkeypatch: pytest.Monk
         )
         assert http.delete(endpoint, headers=header).status_code == 403
         identity = "maintainer"
+        identity_id = uuid.UUID(preview["id"])
+        http.portal.call(transition, http.portal.call(snapshot, identity_id), "ready")
+        stale_active = http.portal.call(snapshot, identity_id)
+        suspend_headers = header | {"Idempotency-Key": uuid.uuid4().hex}
+        suspended = http.post(f"{endpoint}/suspend", headers=suspend_headers)
+        assert suspended.status_code == 202, suspended.text
+        assert suspended.json()["desired_state"] == "SUSPENDED"
+        assert suspended.json()["expires_at"] == preview["expires_at"]
+        assert http.post(f"{endpoint}/suspend", headers=suspend_headers).status_code == 202
+        assert http.portal.call(transition, stale_active, "ready") == "suspending"
+        assert http.post(f"{endpoint}/resume", headers=header | {
+            "Idempotency-Key": uuid.uuid4().hex,
+        }).status_code == 409
+        http.portal.call(transition, http.portal.call(snapshot, identity_id), "suspended")
+        resumed = http.post(f"{endpoint}/resume", headers=header | {
+            "Idempotency-Key": uuid.uuid4().hex,
+        })
+        assert resumed.status_code == 202 and resumed.json()["state"] == "resuming"
+        assert resumed.json()["expires_at"] == preview["expires_at"]
         http.portal.call(fail, uuid.UUID(preview["id"]))
         retry_header = header | {"Idempotency-Key": "fixture-retry-1"}
         replacement = http.post(f"{endpoint}/retry", headers=retry_header)
@@ -125,4 +144,6 @@ def test_manual_preview_idempotency_roles_and_lifecycle(monkeypatch: pytest.Monk
             "endpoints"
         ]
         audit = http.get(f"/api/v1/projects/{project}/audit", headers=header).json()
-        assert [event["action"] for event in audit] == ["delete", "retry", "create"]
+        assert [event["action"] for event in audit] == [
+            "delete", "retry", "resume", "suspend", "create",
+        ]

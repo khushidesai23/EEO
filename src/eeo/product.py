@@ -49,6 +49,7 @@ class PreviewView(BaseModel):
     requested_at: datetime
     expires_at: datetime
     endpoints: dict[str, str]
+    reason_code: str | None = None
 
 
 class PreviewPage(BaseModel):
@@ -104,6 +105,7 @@ def view(request: PreviewRequest, build: BuildRun) -> PreviewView:
         desired_state=request.desired_state, requested_at=request.requested_at,
         expires_at=request.requested_at + timedelta(minutes=ttl),
         endpoints=request.endpoints or {} if request.desired_state == "ACTIVE" else {},
+        reason_code=request.reason_code,
     )
 
 
@@ -275,7 +277,8 @@ async def create_preview(
 
 
 async def change(
-    action: Literal["delete", "retry"], preview_id: uuid.UUID, session: AsyncSession,
+    action: Literal["delete", "retry", "suspend", "resume"], preview_id: uuid.UUID,
+    session: AsyncSession,
     actor: str, key: str,
 ) -> PreviewView:
     _, build = await scoped_build(session, preview_id, actor)
@@ -305,8 +308,21 @@ async def change(
         )
         build = new_build
         session.add(request)
+    elif action in {"suspend", "resume"}:
+        expected = "ready" if action == "suspend" else "suspended"
+        if request.state != expected or request.desired_state == "DELETED":
+            raise HTTPException(409, f"Preview must be {expected} before {action}")
+        ttl = BuildConfig.model_validate(request.config).environment.ttlMinutes
+        if request.requested_at + timedelta(minutes=ttl) <= datetime.now(UTC):
+            raise HTTPException(409, "Expired previews cannot change lifecycle state")
+        request.desired_state = "SUSPENDED" if action == "suspend" else "ACTIVE"
+        request.state = "suspending" if action == "suspend" else "resuming"
+        request.control_version += 1
+        request.endpoints = {}
+        request.submitted_at = datetime.now(UTC)
     else:
         request.desired_state = "DELETED"
+        request.control_version += 1
         if request.state == "failed":
             request.state = "closing"
     record(session, project, actor, key, digest, action, request.id)
@@ -326,3 +342,17 @@ async def retry_preview(
     preview_id: uuid.UUID, session: Session, actor: Actor, key: RequestKey,
 ) -> PreviewView:
     return await change("retry", preview_id, session, actor, key)
+
+
+@router.post("/environments/{preview_id}/suspend", status_code=202)
+async def suspend_preview(
+    preview_id: uuid.UUID, session: Session, actor: Actor, key: RequestKey,
+) -> PreviewView:
+    return await change("suspend", preview_id, session, actor, key)
+
+
+@router.post("/environments/{preview_id}/resume", status_code=202)
+async def resume_preview(
+    preview_id: uuid.UUID, session: Session, actor: Actor, key: RequestKey,
+) -> PreviewView:
+    return await change("resume", preview_id, session, actor, key)
