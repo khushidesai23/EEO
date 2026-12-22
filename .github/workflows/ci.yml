@@ -44,8 +44,63 @@ jobs:
       - run: uv run --locked pytest
         env:
           EEO_TEST_BUILDS: "1"
+      - name: Verify PostgreSQL backup can be restored
+        run: docker compose exec -T -e EEO_RESTORE_DRILL=1 postgres sh -s < scripts/verify-restore.sh
       - if: always()
         run: docker compose --profile build down --volumes
+
+  preview-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EEO_DATABASE_URL: postgresql+asyncpg://eeo:eeo_local_only@127.0.0.1:5432/eeo
+      EEO_TEST_K3D: k3d-eeo-p5-ci
+      EEO_TEST_RESTART_OPERATOR: "1"
+      EEO_TEST_INGRESS_PORT: "8080"
+      EEO_PREVIEW_REGISTRY: k3d-eeo-p5-registry:5000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-groups
+      - name: Install verified cluster tools
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 -o k3d
+          echo '06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  k3d' | sha256sum -c -
+          curl -fsSL https://dl.k8s.io/release/v1.35.5/bin/linux/amd64/kubectl -o kubectl
+          curl -fsSL https://dl.k8s.io/release/v1.35.5/bin/linux/amd64/kubectl.sha256 -o kubectl.sha256
+          printf '%s  kubectl\n' "$(cat kubectl.sha256)" | sha256sum -c -
+          chmod +x k3d kubectl
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Start disposable services
+        run: |
+          docker compose up -d --build --wait postgres
+          uv run --locked alembic upgrade head
+          k3d registry create eeo-p5-registry --port 127.0.0.1:5000 \
+            --image registry:3.1.0@sha256:8a7c1aae9db5028cbc1cfe83e5969d270a50e8bc0b72eef3cc5657542ec383c9
+          k3d cluster create eeo-p5-ci --registry-use "$EEO_PREVIEW_REGISTRY" \
+            --api-port 127.0.0.1:6550 -p '127.0.0.1:8080:80@loadbalancer' \
+            --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait
+          umask 077
+          k3d kubeconfig get eeo-p5-ci > "$RUNNER_TEMP/eeo-kubeconfig"
+          export KUBECONFIG="$RUNNER_TEMP/eeo-kubeconfig"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+          kubectl apply -f deploy/environment.yaml -f deploy/operator-rbac.yaml
+      - run: uv run --locked pytest -q tests/integration/test_preview_k3d.py
+      - if: always()
+        run: |
+          status=0
+          if command -v k3d >/dev/null; then
+            k3d registry delete eeo-p5-registry || status=1
+            k3d cluster delete eeo-p5-ci || status=1
+          fi
+          docker compose down --volumes || status=1
+          exit "$status"
 
   secret-scan:
     runs-on: ubuntu-latest

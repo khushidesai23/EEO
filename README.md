@@ -104,6 +104,30 @@ Optional `jobs.migrate` and `jobs.seed` entries use approved digest-qualified im
 
 `npm run build` checks TypeScript and bundles the dashboard. The browser test needs disposable API and Kubernetes services, a fixture project, a fixture token, and an approved manifest. Set `EEO_UI_PROJECT`, `EEO_UI_TOKEN`, and `EEO_UI_MANIFEST`, then run `npm run test:browser`. Use a Playwright-installed Chromium or specify its local executable with `EEO_UI_BROWSER`. The image fixture in `frontend/tests/fixtures/init` uses `JOB_KIND=migrate` or `JOB_KIND=seed` to initialize the disposable database.
 
+## P5 reliability
+
+The queue worker reclaims expired work, rejects completions with stale or expired leases, and stops retrying after eight claims. It also marks abandoned builds failed after their persisted deadline. To replace a failed build, approve the revision again through the existing build command. An interrupted build can leave an uploaded image tag, which needs registry retention or manual cleanup.
+
+The orphan scan reports namespaces labeled by the preview operator when their Environment owner no longer exists and they are at least 15 minutes old. Run it with a dedicated cluster kubeconfig:
+
+```sh
+uv run --locked python -m eeo.reliability --context k3d-eeo-p3-local
+```
+
+Review the reported namespaces before running the same command with `--delete`. Deletion is limited to dedicated EEO k3d contexts. The scanner checks both the owner UID and environment identity again, then sends UID and resource-version preconditions with deletion. It skips unmarked resources and aborts on an incomplete Kubernetes inventory. An older orphan without the P5 manager label needs manual inspection. For stuck finalizers, inspect the Environment, namespace owner label, PVCs, and Kubernetes events before taking any manual action.
+
+Set a separate `EEO_METRICS_TOKEN` to expose `GET /metrics` to an authenticated scraper. Job, build, and preview counts use a fixed set of state labels. The endpoint also reports the age of the oldest runnable job. API logs have a generated request ID, and signed webhook jobs carry it through the queue. Keep both the API and scraper local.
+
+To verify a restore after tests, use a disposable Compose database and run:
+
+```sh
+docker compose exec -T -e EEO_RESTORE_DRILL=1 postgres sh -s < scripts/verify-restore.sh
+```
+
+The drill dumps the control database, restores into a new database, compares the migration revision and control-table counts, then removes the scratch database and archive. Preview databases and registry contents are outside this backup. Keep real control-plane backups private and periodically restore them into an isolated environment.
+
+CI runs a dedicated k3d job that restarts the operator during deployment and deletion, then tests orphan cleanup. The local equivalent uses the P3 integration test command with `EEO_TEST_RESTART_OPERATOR=1` and the operator stopped before the test starts. The test starts and stops its own controller process. Use a fresh control database for each suite run.
+
 ## Checks
 
 ```sh
@@ -141,4 +165,6 @@ P3 passed local acceptance on disposable k3d 5.9.0, PostgreSQL, and a local regi
 
 The [first hosted P3 run](https://github.com/khushidesai23/EEO/actions/runs/50792661388) failed during pytest collection because the unit and cluster test shared a module name. The renamed test passed in [hosted P3 CI](https://github.com/khushidesai23/EEO/actions/runs/50795748323). The local run passed 26 tests with the opt-in k3d test run separately. Alembic upgrade, downgrade to P2, and re-upgrade passed. Ruff, mypy, actionlint, lockfile validation, and pip-audit passed. Trivy reported zero fixable HIGH or CRITICAL findings on the PostgreSQL test image. A live GitHub App run remains pending.
 
-P4 passed local acceptance. The Chromium browser test signed in, created a manual preview, observed it ready, and deleted it through the dashboard. Its k3d migration and seed Jobs finished, and PostgreSQL returned the seeded value `42`. The fresh PostgreSQL suite passed 29 tests with one opt-in P3 test skipped and the existing Starlette warning. Authorization and idempotency tests cover unauthenticated and cross-project denial, viewer write denial, SSE log replay and redaction, and rejection of stale status writes after deletion. The P4 migration upgraded, downgraded to P3, and upgraded again. Ruff, mypy, actionlint, npm clean install, TypeScript build, and npm audit passed. OIDC access token validation used signed fixtures. Hosted P4 CI and verification with a live OIDC provider remain pending.
+P4 passed local acceptance. The Chromium browser test signed in, created a manual preview, observed it ready, and deleted it through the dashboard. Its k3d migration and seed Jobs finished, and PostgreSQL returned the seeded value `42`. The fresh PostgreSQL suite passed 29 tests with one opt-in P3 test skipped and the existing Starlette warning. Authorization and idempotency tests cover unauthenticated and cross-project denial, viewer write denial, SSE log replay and redaction, and rejection of stale status writes after deletion. The P4 migration upgraded, downgraded to P3, and upgraded again. Ruff, mypy, actionlint, npm clean install, TypeScript build, and npm audit passed. [Hosted P4 CI](https://github.com/khushidesai23/EEO/actions/runs/50981801836) passed. OIDC access token validation used signed fixtures. Verification with a live OIDC provider remains pending.
+
+P5 local verification passed against disposable PostgreSQL 16 and k3d 5.9.0. With BuildKit fixtures enabled, pytest passed 35 tests with one opt-in Kubernetes test skipped and the existing Starlette warning. The separate Kubernetes test passed with operator restarts during provisioning and deletion and a verified orphan cleanup. The recovery suite killed the queue worker process and a build process paused at a fixture checkpoint. The new worker reclaimed the lease, and the stopped build was marked failed without a deployment request. The restore drill restored the Alembic revision and control-table row counts. The P5 migration upgraded, downgraded to P4, and upgraded again. Hosted P5 CI and end-to-end OpenTelemetry span export remain pending.

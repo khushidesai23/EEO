@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import subprocess
+import sys
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -23,6 +24,8 @@ from eeo.db import engine, session_factory
 from eeo.jobs import process_one_job
 from eeo.main import app
 from eeo.models import Installation, Project, Repository
+from eeo.preview import OWNER
+from eeo.reliability import MANAGED, MANAGER, orphan_namespaces
 
 WEB = (
     "nginxinc/nginx-unprivileged:1.28-alpine@sha256:"
@@ -37,7 +40,7 @@ DB = (
 @pytest.mark.skipif(not os.getenv("EEO_TEST_K3D"), reason="Requires a disposable k3d cluster")
 def test_two_previews_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     context = os.environ["EEO_TEST_K3D"]
-    assert context.startswith("k3d-eeo-p3-")
+    assert context.startswith(("k3d-eeo-p3-", "k3d-eeo-p5-"))
     port = int(os.environ.get("EEO_TEST_INGRESS_PORT", "8080"))
     registry = os.environ["EEO_PREVIEW_REGISTRY"]
     registry_port = int(os.environ.get("EEO_REGISTRY_PORT", "5000"))
@@ -46,6 +49,36 @@ def test_two_previews_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     state_by_pr = {101: "open", 102: "open"}
     opened = datetime.now(UTC)
     secret = "preview-fixture-webhook"
+    restart_operator = os.getenv("EEO_TEST_RESTART_OPERATOR") == "1"
+    operator: subprocess.Popen[bytes] | None = None
+
+    def stop_operator() -> None:
+        nonlocal operator
+        if operator is not None:
+            if operator.poll() is None:
+                if sys.platform == "win32":
+                    subprocess.run(
+                        ["taskkill", "/PID", str(operator.pid), "/T", "/F"],
+                        check=True, capture_output=True, timeout=15,
+                    )
+                else:
+                    operator.kill()
+            operator.wait(timeout=20)
+            operator = None
+
+    def start_operator() -> None:
+        nonlocal operator
+        stop_operator()
+        env = dict(os.environ)
+        operator_config = env.get("EEO_TEST_OPERATOR_KUBECONFIG")
+        if operator_config:
+            env["KUBECONFIG"] = operator_config
+        with (tmp_path / "operator.log").open("ab") as logs:
+            operator = subprocess.Popen(
+                [sys.executable, "-m", "kopf", "run", "-m", "eeo.preview_operator",
+                 "--namespace", "eeo-control", "--standalone"],
+                env=env, stdout=logs, stderr=subprocess.STDOUT,
+            )
 
     def kube(*args: str, payload: dict | None = None, check: bool = True) -> str:
         result = subprocess.run(
@@ -154,7 +187,7 @@ def test_two_previews_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             assert await preview_bridge.reconcile(row, api, registry, port) == "provisioning"
 
         async def await_state(identity: uuid.UUID, expected: str) -> None:
-            deadline = time.monotonic() + 180
+            deadline = time.monotonic() + 240
             while time.monotonic() < deadline:
                 row = next(row for row in await preview_bridge.targets(False)
                            if row.request.id == identity)
@@ -164,6 +197,9 @@ def test_two_previews_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             pytest.fail(f"Preview did not reach {expected}")
 
         namespaces = [f"eeo-{identity.hex}" for identity in envs]
+        if restart_operator:
+            kube("wait", "--for=create", f"namespace/{namespaces[0]}", "--timeout=90s")
+            start_operator()
         volumes = []
         urls = []
         for index, (identity, namespace) in enumerate(zip(envs, namespaces, strict=True)):
@@ -184,6 +220,11 @@ def test_two_previews_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         first_pr = selected[0].build.pull_request_number
         state_by_pr[first_pr] = "closed"
         await deliver(first_pr, "closed")
+        if restart_operator:
+            closing = next(row for row in await preview_bridge.targets(False)
+                           if row.request.id == envs[0])
+            assert await preview_bridge.reconcile(closing, api, registry, port) == "closing"
+            start_operator()
         await await_state(envs[0], "closed")
         assert not kube("get", "namespace", namespaces[0], "--ignore-not-found", "-o", "name")
         kube("wait", "--for=delete", f"pv/{volumes[0]}", "--timeout=120s")
@@ -201,12 +242,40 @@ def test_two_previews_and_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
                 context=context, config_file=os.getenv("EEO_TEST_BRIDGE_KUBECONFIG"),
             ) as connection:
                 await exercise(client.CustomObjectsApi(connection))
+            if restart_operator:
+                orphan = f"eeo-{uuid.uuid4().hex}"
+                kube("create", "-f", "-", payload={
+                    "apiVersion": "v1", "kind": "Namespace", "metadata": {
+                        "name": orphan, "labels": {
+                            OWNER: str(uuid.uuid4()), MANAGED: MANAGER,
+                            "eeo.dev/project": str(uuid.uuid4()),
+                        },
+                    },
+                })
+                try:
+                    with config.new_client_from_config(context=context) as connection:
+                        assert orphan not in orphan_namespaces(connection)
+                        future = datetime.now(UTC) + timedelta(minutes=16)
+                        assert orphan in orphan_namespaces(connection, delete=True, now=future)
+                    kube("wait", "--for=delete", f"namespace/{orphan}", "--timeout=90s")
+                finally:
+                    kube("delete", "namespace", orphan, "--ignore-not-found", "--timeout=90s")
         finally:
             await engine.dispose()
 
     try:
+        if restart_operator:
+            start_operator()
         asyncio.run(run())
+    except Exception:
+        logs = tmp_path / "operator.log"
+        if restart_operator and logs.exists():
+            print(logs.read_text(encoding="utf-8", errors="replace")[-10000:])
+        raise
     finally:
-        for identity in envs:
-            kube("-n", "eeo-control", "delete", "environment", identity.hex,
-                 "--ignore-not-found", "--timeout=120s")
+        try:
+            for identity in envs:
+                kube("-n", "eeo-control", "delete", "environment", identity.hex,
+                     "--ignore-not-found", "--timeout=120s")
+        finally:
+            stop_operator()

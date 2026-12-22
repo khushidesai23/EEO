@@ -1,7 +1,7 @@
 # EEO — AI-Native Ephemeral Environment Orchestrator
 ## Implementation specification and Codex execution contract
 
-Status: P0, P2, and P3 CI passed on GitHub. P1 to P3 passed local acceptance. P4 passed local dashboard acceptance against disposable Kubernetes and PostgreSQL, with authorization and stale update checks. Hosted P4 CI, live GitHub App verification, and live OIDC provider verification remain pending. Manual previews use approved prebuilt image digests and a source SHA label. No benchmark results are claimed. Target: a reproducible, self-hosted portfolio platform, not a certified multi-tenant public PaaS. Default development host: Windows 10 + WSL2 Ubuntu + Docker Desktop; execute Linux commands inside WSL. Use synthetic data and trusted repositories initially.
+Status: P0, P2, P3, and P4 CI passed on GitHub. P1 to P4 passed local acceptance. P5 adds local restart recovery, orphan inspection and cleanup, a PostgreSQL restore drill, and authenticated metrics. Hosted P5 CI, distributed tracing, live GitHub App verification, and live OIDC provider verification remain pending. Manual previews use approved prebuilt image digests and a source SHA label. No benchmark results are claimed. Target: a reproducible, self-hosted portfolio platform, not a certified multi-tenant public PaaS. Default development host: Windows 10 + WSL2 Ubuntu + Docker Desktop; execute Linux commands inside WSL. Use synthetic data and trusted repositories initially.
 
 ## 1. Product scope
 
