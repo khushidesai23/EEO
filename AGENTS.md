@@ -6,6 +6,7 @@
 
 - Inspect the repository and `git status` before editing. Preserve unrelated and untracked user files.
 - Make the smallest coherent change, inspect the diff, update README when behavior or verification changes, and run relevant checks. Report actual commands, results, and blockers.
+- When commits are authorized, use small feature-focused conventional commits such as `feat`, `fix`, `test`, `ci`, `docs`, or `refactor`. Describe the actual change in the subject and do not use phase numbers as commit subjects or group unrelated changes under a phase label.
 - Create files, directories, dependencies, adapters, and processes only when the active phase needs them. Keep modules typed and cohesive. Introduce abstractions when they solve a concrete problem. Keep domain logic independent of FastAPI and Kubernetes and avoid blocking async I/O.
 - Keep essential setup, architecture, security, and phase status in README. Keep tool settings in `pyproject.toml` where supported and exclude local environments, caches, and secrets from Git and Docker.
 - Explain every added dependency and pin it. Do not add placeholder success paths, silently swallow exceptions, hardcode secrets, fabricate benchmark results, or make unrelated broad refactors.
