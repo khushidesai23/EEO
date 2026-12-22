@@ -173,6 +173,42 @@ def checked_path(root: Path, path: str, *, directory: bool = False) -> Path:
     return real
 
 
+def image_cache_key(
+    checkout: Path, context: Path, dockerfile: Path, scope: uuid.UUID,
+    config_hash: str, builder: str,
+) -> str | None:
+    """Cache only a bounded Dockerfile subset with immutable external inputs."""
+    if any(checkout.rglob("*.dockerignore")):
+        return None
+    lines = [line.strip() for line in dockerfile.read_text().splitlines() if line.strip()]
+    if not lines or not re.fullmatch(
+        r"FROM [a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", lines[0]
+    ):
+        return None
+    # RUN, ARG, remote ADD, syntax directives, stages, and continuations need
+    # additional hermeticity guarantees before their results can be reused.
+    allowed = {"COPY", "CMD", "ENTRYPOINT", "WORKDIR", "ENV", "EXPOSE", "USER", "LABEL"}
+    if any(
+        line.partition(" ")[0] not in allowed or "\\" in line
+        or (line.startswith("COPY ") and "--" in line)
+        for line in lines[1:]
+    ):
+        return None
+    digest = hashlib.sha256(json.dumps([
+        "eeo-image-cache-v1", str(scope), config_hash, builder,
+        context.relative_to(checkout).as_posix(), dockerfile.relative_to(checkout).as_posix(),
+    ]).encode())
+    for path in sorted(checkout.rglob("*")):
+        if path.is_file():
+            data = path.read_bytes()
+            digest.update(json.dumps([
+                path.relative_to(checkout).as_posix(), path.stat().st_mode & 0o777,
+                len(data),
+            ]).encode())
+            digest.update(data)
+    return digest.hexdigest()
+
+
 async def build_revision(
     source: str,
     sha: str,
@@ -181,9 +217,12 @@ async def build_revision(
     *,
     token: str | None = None,
     namespace: uuid.UUID | None = None,
+    reuse_images: bool = False,
 ) -> BuildReport:
     if not 1 <= registry_port <= 65535 or not 1 <= seconds <= 900:
         raise BuildError("invalid_build_limits")
+    if reuse_images and namespace is None:
+        raise BuildError("cache_requires_project_scope")
     with tempfile.TemporaryDirectory(prefix="eeo-build-") as directory:
         workspace = Path(directory).resolve()
         checkout = await checkout_exact(source, sha, workspace, token)
@@ -203,6 +242,16 @@ async def build_revision(
         docker_config.mkdir()
         env = {**tool_env(), "DOCKER_CONFIG": str(docker_config)}
         async with asyncio.timeout(seconds):
+            builder = ""
+            if reuse_images:
+                builder = await run_tool(
+                    ["docker", "info", "--format",
+                     "{{.ServerVersion}}/{{.OSType}}/{{.Architecture}}"],
+                    workspace, seconds, env, "build",
+                )
+                builder += await run_tool(
+                    ["docker", "buildx", "version"], workspace, seconds, env, "build",
+                )
             for name in config.build_order():
                 service = config.services[name]
                 if service.image is not None:
@@ -212,6 +261,45 @@ async def build_revision(
                 image = f"127.0.0.1:{registry_port}/eeo/{namespace or run_id}/{name}"
                 tag = f"{image}:{run_id}"
                 start = time.monotonic()
+                key = None
+                cache_log = ""
+                if reuse_images and namespace is not None:
+                    key = await asyncio.to_thread(image_cache_key,
+                        checkout, context, dockerfile, namespace, config_hash, builder,
+                    )
+                if key is not None:
+                    base = next(line for line in dockerfile.read_text().splitlines()
+                                if line.strip()).split()[1]
+                    await run_tool(["docker", "pull", base], workspace, seconds, env, "build")
+                    onbuild = await run_tool(
+                        ["docker", "image", "inspect", "--format",
+                         "{{json .Config.OnBuild}}", base],
+                        workspace, seconds, env, "build",
+                    )
+                    if json.loads(onbuild):
+                        key = None
+                if key is not None:
+                    tag = f"{image}:cache-{key}"
+                    try:
+                        await run_tool(["docker", "pull", tag], workspace, seconds, env, "build")
+                    except BuildError as exc:
+                        if exc.code != "build_failed":
+                            raise
+                        cache_log = "Image cache unavailable; performing full build\n"
+                    else:
+                        stored = await run_tool(
+                            ["docker", "image", "inspect", "--format",
+                             "{{json .RepoDigests}}", tag],
+                            workspace, seconds, env, "build",
+                        )
+                        matches = [entry for entry in json.loads(stored) or []
+                                   if entry.startswith(f"{image}@sha256:")]
+                        if len(matches) == 1 and DIGEST.fullmatch(matches[0].split("@")[1]):
+                            results.append(BuildResult(
+                                name, matches[0], time.monotonic() - start,
+                                "Immutable image cache hit",
+                            ))
+                            continue
                 log = await run_tool(
                     [
                         "docker", "buildx", "build", "--progress=plain", "--no-cache",
@@ -225,7 +313,7 @@ async def build_revision(
                 if digest_line is None or not DIGEST.fullmatch(digest_line[1]):
                     raise BuildError("missing_image_digest", (log + push)[-LOG_LIMIT:])
                 digest = digest_line[1]
-                log = (log + push)[-LOG_LIMIT:]
+                log = (cache_log + log + push)[-LOG_LIMIT:]
                 results.append(
                     BuildResult(name, f"{image}@{digest}", time.monotonic() - start, log)
                 )
@@ -258,12 +346,14 @@ def main() -> int:
     build.add_argument("sha")
     build.add_argument("--registry-port", type=int, default=5000)
     build.add_argument("--timeout", type=int, default=300)
+    build.add_argument("--cache-scope", type=uuid.UUID)
     registered = sub.add_parser("build-pr")
     registered.add_argument("project", type=uuid.UUID)
     registered.add_argument("number", type=int)
     registered.add_argument("sha")
     registered.add_argument("--registry-port", type=int, default=5000)
     registered.add_argument("--timeout", type=int, default=300)
+    registered.add_argument("--reuse-images", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "schema":
@@ -277,7 +367,9 @@ def main() -> int:
             if not GITHUB.fullmatch(source):
                 source = str(Path(source).resolve())
             report = asyncio.run(
-                build_revision(source, args.sha, args.registry_port, args.timeout)
+                build_revision(source, args.sha, args.registry_port, args.timeout,
+                               namespace=args.cache_scope,
+                               reuse_images=args.cache_scope is not None)
             )
             print(json.dumps({"config_hash": report.config_hash,
                               "services": [asdict(service) for service in report.services]}))
@@ -286,7 +378,7 @@ def main() -> int:
 
             report = asyncio.run(
                 build_pull_request(args.project, args.number, args.sha, args.registry_port,
-                                   args.timeout)
+                                   args.timeout, reuse_images=args.reuse_images)
             )
             print(json.dumps({"config_hash": report.config_hash,
                               "services": [asdict(service) for service in report.services]}))

@@ -140,13 +140,36 @@ uv run --locked python -m eeo.build impact /path/to/repo/eeo.yaml backend/app.py
 The result contains directly affected services and their transitive dependents in build
 order. Unknown paths, manifest changes, Dockerfiles, Docker ignore rules, and lockfiles
 conservatively select the entire graph. Overlapping contexts select all matching services.
-An empty diff selects no services. The command reports impact only. Build execution still
-performs full builds with cache reuse disabled.
+An empty diff selects no services. The command reports impact only.
 
-P6 remains in progress. Cache reuse, resource admission, suspend/resume, reproducible
+Image reuse is opt-in for trusted local builds. For registered projects, add
+`--reuse-images` to `build-pr`. For a local repository, add `--cache-scope <project-uuid>`
+to `build`. Use the project's actual UUID and a dedicated trusted registry. The builder
+stores content-addressed cache tags within the project's service repository and returns
+immutable image digests on hits. Cache metadata remains in the local registry. Keep registry
+write access restricted to trusted operators. Removing registry data removes the cache.
+
+Cache keys include the project UUID, service context, normalized configuration, entire
+checkout contents and file modes, Docker server version/platform, and buildx version.
+The initial subset requires one digest-qualified FROM followed by COPY, CMD, ENTRYPOINT,
+WORKDIR, ENV, EXPOSE, USER, or LABEL instructions. Base-image ONBUILD hooks, Docker ignore
+files, RUN, ARG, stages, syntax directives, and continuations disable reuse. These inputs
+use the existing full-build path. A missing cache tag triggers a full build, with the cache
+miss recorded in its log. Builds retain their deadline, approval checks, and failure fencing.
+Hashing the entire checkout deliberately invalidates reuse on unrelated source changes.
+
+P6 remains in progress. Selective reuse from the impact graph, resource admission, suspend/resume,
+reproducible
 baseline comparisons, and persistent database verification across resume are pending.
-The impact/configuration suite passed 23 tests with the pinned virtual environment using
+The impact/configuration suite passed 24 tests with the pinned virtual environment using
 `.venv\Scripts\python -m pytest -q tests/test_build_config.py`. Ruff and mypy passed.
+Against a dedicated registry on port 55009, `EEO_TEST_BUILDS=1 EEO_REGISTRY_PORT=55009`
+with `pytest -q tests/integration/test_build.py -k 'project_image_cache or exact_commit'`
+passed both real Docker tests. They verified warm reuse, project isolation, source
+invalidation, updated container output, exact revisions, and safe failure of a broken build.
+After `alembic upgrade head` against a fresh disposable PostgreSQL database, `pytest -q`
+passed 49 tests with three opt-in Docker/Kubernetes cases skipped and the existing Starlette
+deprecation warning. This is correctness evidence. Cache performance benchmarks remain pending.
 
 ## Checks
 

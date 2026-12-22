@@ -77,6 +77,44 @@ def test_exact_commit_python_node_and_failed_build(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.skipif(os.getenv("EEO_TEST_BUILDS") != "1", reason="Needs Docker and local registry")
+def test_project_image_cache(tmp_path: Path) -> None:
+    port = int(os.getenv("EEO_REGISTRY_PORT", "5000"))
+    project = uuid.uuid4()
+    git(tmp_path, "init")
+    (tmp_path / "eeo.yaml").write_text(
+        "apiVersion: eeo.dev/v1alpha1\nproject: fixture\nservices:\n  api: {build: {}}\n"
+    )
+    (tmp_path / "Dockerfile").write_text(
+        f'FROM {PYTHON}\nCOPY output.py /output.py\nCMD ["python", "/output.py"]\n'
+    )
+    (tmp_path / "output.py").write_text("print('cached revision')\n")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-m", "Cache fixture")
+    sha = git(tmp_path, "rev-parse", "HEAD")
+
+    def build(scope: uuid.UUID) -> BuildResult:
+        return asyncio.run(build_revision(
+            str(tmp_path), sha, port, namespace=scope, reuse_images=True,
+        )).services[0]
+
+    cold = build(project)
+    warm = build(project)
+    assert warm.image == cold.image
+    assert warm.log == "Immutable image cache hit"
+    assert cold.log != warm.log
+    assert build(uuid.uuid4()).log != warm.log
+    (tmp_path / "output.py").write_text("print('changed revision')\n")
+    git(tmp_path, "commit", "-am", "Change cache input")
+    sha = git(tmp_path, "rev-parse", "HEAD")
+    changed = build(project)
+    assert changed.image != warm.image and changed.log != warm.log
+    output = subprocess.check_output(
+        ["docker", "run", "--rm", "--network", "none", changed.image], text=True, timeout=120,
+    )
+    assert output.strip() == "changed revision"
+
+
 def test_subprocess_deadline_and_cancellation(tmp_path: Path) -> None:
     async def exercise() -> None:
         args = [sys.executable, "-c", "import time; time.sleep(30)"]

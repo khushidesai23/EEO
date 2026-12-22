@@ -48,7 +48,8 @@ async def verify_revision(
 
 
 async def build_pull_request(
-    project: uuid.UUID, number: int, sha: str, port: int, seconds: int
+    project: uuid.UUID, number: int, sha: str, port: int, seconds: int,
+    *, reuse_images: bool = False,
 ) -> BuildReport:
     """Only the local operator can invoke this entry point; no HTTP route triggers builds."""
     if not SHA.fullmatch(sha) or number < 1 or not 1 <= seconds <= 900:
@@ -82,6 +83,7 @@ async def build_pull_request(
             token = await clone_token(installation, repo)
             report = await build_revision(
                 source, sha, port, seconds, token=token, namespace=project,
+                reuse_images=reuse_images,
             )
             await verify_revision(name, number, installation, repo, sha)
     except (Exception, asyncio.CancelledError) as exc:

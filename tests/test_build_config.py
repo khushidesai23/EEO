@@ -1,8 +1,9 @@
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
-from eeo.build import BuildError, checked_path, clean_log
+from eeo.build import BuildError, checked_path, clean_log, image_cache_key
 from eeo.build_config import BuildConfig, load_config
 
 
@@ -84,3 +85,26 @@ def test_overlapping_contexts_and_rename_paths() -> None:
     assert set(config.impacted_services(["backend/old.py", "worker/new.py"])) == set(
         config.services
     )
+
+
+def test_cache_key_inputs_and_unsafe_dockerfiles(tmp_path: Path) -> None:
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text("FROM example/image@sha256:" + "a" * 64 + "\nCOPY . /app\n")
+    scope = uuid4()
+
+    def key(project=scope, builder="fixture-builder"):
+        return image_cache_key(tmp_path, tmp_path, dockerfile, project, "config", builder)
+
+    original = key()
+    assert original is not None and key() == original
+    assert key(uuid4()) != original
+    assert key(builder="different-builder") != original
+    (tmp_path / "source.py").write_text("changed")
+    assert key() != original
+    (tmp_path / ".dockerignore").write_text("source.py")
+    assert key() is None
+    (tmp_path / ".dockerignore").unlink()
+    dockerfile.write_text("FROM example/image:latest\nCOPY . /app\n")
+    assert key() is None
+    dockerfile.write_text("FROM example/image@sha256:" + "a" * 64 + "\nRUN date\n")
+    assert key() is None
