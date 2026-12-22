@@ -15,3 +15,7 @@ dist/
 build/
 *.egg-info/
 .p3-tools/
+node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/

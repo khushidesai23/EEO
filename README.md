@@ -19,7 +19,7 @@ The API serves `/api/v1/health/live`, `/api/v1/health/ready`, and `/openapi.json
 
 `POST /api/v1/webhooks/github` accepts signed `pull_request` events for registered repositories, limits bodies to 1 MB, and stores a delivery plus durable job atomically. Duplicate delivery IDs receive 202 without duplicate work. The worker runs with `uv run --locked python -m eeo.worker`; it claims jobs with PostgreSQL `SKIP LOCKED`, leases, bounded retry backoff and fencing, then fetches the current PR state before saving it so stale event payloads do not override GitHub's current state. GitHub App installation starts at `POST /api/v1/github/installations/start`; a one-time, expiring state is consumed at `/api/v1/github/installations/callback`. App JWTs mint short-lived installation tokens in memory for repository sync and private PR lookups. `POST/GET /api/v1/projects` and `GET /api/v1/projects/{id}` scope project visibility to membership.
 
-Project routes are disabled until local auth is explicitly enabled with `EEO_ALLOW_LOCAL_AUTH=true`, `EEO_LOCAL_AUTH_TOKEN`, and `EEO_LOCAL_AUTH_USER_ID`. Restrict this single-identity bearer mode to loopback development; production authentication requires OIDC and project-scoped identities. Set `EEO_GITHUB_WEBHOOK_SECRET`, `EEO_GITHUB_APP_ID`, `EEO_GITHUB_APP_SLUG`, and `EEO_GITHUB_APP_PRIVATE_KEY` from the App registration. Keep the private key out of source and logs.
+For local development, set `EEO_ALLOW_LOCAL_AUTH=true`, `EEO_LOCAL_AUTH_TOKEN`, and `EEO_LOCAL_AUTH_USER_ID`. Restrict this single-identity bearer mode to loopback. The P4 section describes OIDC access for project members. Set `EEO_GITHUB_WEBHOOK_SECRET`, `EEO_GITHUB_APP_ID`, `EEO_GITHUB_APP_SLUG`, and `EEO_GITHUB_APP_PRIVATE_KEY` from the App registration. Keep the private key out of source and logs.
 
 After updating, run migrations before the API or worker: `uv run --locked alembic upgrade head`. Test the P1 integration suite only against a disposable PostgreSQL database.
 
@@ -84,6 +84,26 @@ EEO_TEST_K3D=k3d-eeo-p3-local EEO_TEST_INGRESS_PORT=8080 \
 
 The stack is for trusted local workloads. The operator's cluster role can manage resources across namespaces, so use a dedicated cluster. Preview HTTP is loopback only and requires the forwarded port. Keep the default local storage class on the dedicated cluster to reclaim PVC data on deletion. The operator packages are pinned: Kopf manages reconciliation and finalizers, and the Kubernetes client applies resources and queries readiness.
 
+## P4 dashboard
+
+Run the local API, preview operator, and bridge as above. With Node 22.12 or newer, start the dashboard from the locked frontend directory:
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the loopback address printed by Vite. Vite proxies API requests to FastAPI on port 8000. Sign in with the local development token or an OIDC JWT access token for this API. The UI keeps the token in memory for the session. Project members can view previews, persisted build logs, and audit events. Project maintainers can create, retry, and delete previews. Refresh shows asynchronous state changes.
+
+For OIDC, set `EEO_OIDC_ISSUER`, `EEO_OIDC_AUDIENCE`, and `EEO_OIDC_JWKS_URL`. Use a trusted HTTPS issuer and configure it to issue RS256 JWT access tokens with type `at+jwt` for the API audience. Provision project membership for `oidc:<first 24 hex characters of SHA-256 of the issuer>:<subject>`. The dashboard accepts access tokens obtained from the provider. Installation registration and project creation remain local operator actions.
+
+For manual previews, set `EEO_PREVIEW_IMAGE_PREFIXES` to a JSON array of administrator-approved repository prefixes ending in `/`. The form accepts an exact source SHA label and a JSON version of the preview manifest, using digest-qualified images. This flow deploys the approved images directly and does not fetch a branch or attest to the relation between an image and the supplied SHA. The API caps active manual requests per project, records create/retry/delete decisions in the audit trail, and deduplicates requests using an `Idempotency-Key` scoped to the actor and project. TTL expiry and explicit deletion both use the preview bridge cleanup path.
+
+Optional `jobs.migrate` and `jobs.seed` entries use approved digest-qualified images and the image entrypoint. Each entry identifies its internal `dependsOn` services and may provide `uid`, `env`, `timeoutSeconds`, and `passwordEnv: DB_PASSWORD`. The controller waits for ready prerequisite Service endpoints, runs migration before seed once for the preview generation, and starts the remaining workloads after both jobs succeed. Failed Jobs remain available for inspection until deletion or expiry, with the route unpublished.
+
+`npm run build` checks TypeScript and bundles the dashboard. The browser test needs disposable API and Kubernetes services, a fixture project, a fixture token, and an approved manifest. Set `EEO_UI_PROJECT`, `EEO_UI_TOKEN`, and `EEO_UI_MANIFEST`, then run `npm run test:browser`. Use a Playwright-installed Chromium or specify its local executable with `EEO_UI_BROWSER`. The image fixture in `frontend/tests/fixtures/init` uses `JOB_KIND=migrate` or `JOB_KIND=seed` to initialize the disposable database.
+
 ## Checks
 
 ```sh
@@ -119,4 +139,6 @@ P2 passed local acceptance on Docker Desktop and disposable PostgreSQL 16.16. Wi
 
 P3 passed local acceptance on disposable k3d 5.9.0, PostgreSQL, and a local registry. The cluster test used two signed fixture PR events and real BuildKit images. The restricted bridge and operator produced separate Traefik URLs and PostgreSQL volumes. Cross-preview database traffic was blocked. A signed close event removed the first route, namespace, and volume while the second database remained usable. A mocked GitHub API verified that repeating feedback updates the existing App check and comment without creating duplicates.
 
-The [first hosted P3 run](https://github.com/khushidesai23/EEO/actions/runs/50792661388) failed during pytest collection because the unit and cluster test shared a module name. With the cluster test renamed, `EEO_TEST_BUILDS=1 uv run --locked pytest` passed 26 tests with one opt-in k3d test skipped. The k3d test passed separately. Alembic upgrade, downgrade to P2, and re-upgrade passed. Ruff, mypy, actionlint, lockfile validation, and pip-audit passed. Trivy reported zero fixable HIGH or CRITICAL findings on the PostgreSQL test image. Hosted CI for the fix and a live GitHub App run remain pending.
+The [first hosted P3 run](https://github.com/khushidesai23/EEO/actions/runs/50792661388) failed during pytest collection because the unit and cluster test shared a module name. The renamed test passed in [hosted P3 CI](https://github.com/khushidesai23/EEO/actions/runs/50795748323). The local run passed 26 tests with the opt-in k3d test run separately. Alembic upgrade, downgrade to P2, and re-upgrade passed. Ruff, mypy, actionlint, lockfile validation, and pip-audit passed. Trivy reported zero fixable HIGH or CRITICAL findings on the PostgreSQL test image. A live GitHub App run remains pending.
+
+P4 passed local acceptance. The Chromium browser test signed in, created a manual preview, observed it ready, and deleted it through the dashboard. Its k3d migration and seed Jobs finished, and PostgreSQL returned the seeded value `42`. The fresh PostgreSQL suite passed 29 tests with one opt-in P3 test skipped and the existing Starlette warning. Authorization and idempotency tests cover unauthenticated and cross-project denial, viewer write denial, SSE log replay and redaction, and rejection of stale status writes after deletion. The P4 migration upgraded, downgraded to P3, and upgraded again. Ruff, mypy, actionlint, npm clean install, TypeScript build, and npm audit passed. OIDC access token validation used signed fixtures. Hosted P4 CI and verification with a live OIDC provider remain pending.

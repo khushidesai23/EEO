@@ -16,3 +16,6 @@
 **/dist
 **/*.egg-info
 .p3-tools/
+**/node_modules
+frontend/test-results
+frontend/playwright-report
