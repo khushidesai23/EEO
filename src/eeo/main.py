@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from eeo.config import get_settings
 from eeo.db import engine
+from eeo.product import router as product_router
 from eeo.projects import router as project_router
 from eeo.webhooks import router as webhook_router
 
@@ -41,6 +42,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="EEO Control API", version="0.1.0", lifespan=lifespan)
 app.include_router(webhook_router)
 app.include_router(project_router)
+app.include_router(product_router)
 
 
 @app.get("/api/v1/health/live", tags=["health"])

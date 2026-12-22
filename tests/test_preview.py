@@ -4,7 +4,7 @@ import uuid
 import kopf
 import pytest
 
-from eeo.preview import OWNER, Preview, ingress, resources
+from eeo.preview import OWNER, Preview, ingress, initializer, resources
 from eeo.preview_operator import ready, require_owner
 
 
@@ -51,3 +51,19 @@ def test_preview_rejects_plain_database_password() -> None:
     raw["services"]["db"]["env"] = {"POSTGRES_PASSWORD": "invalid"}
     with pytest.raises(ValueError, match="generated preview password"):
         Preview.model_validate_json(json.dumps(raw))
+
+
+def test_initialization_job_uses_image_entrypoint_and_a_deadline() -> None:
+    raw = config()
+    raw["jobs"] = {"migrate": {
+        "image": raw["services"]["db"]["image"], "dependsOn": ["db"],
+        "passwordEnv": "DB_PASSWORD", "timeoutSeconds": 20,
+    }}
+    preview = Preview.model_validate_json(json.dumps(raw))
+    job = initializer(preview, "migrate", preview.jobs["migrate"], "owner")
+    assert job["metadata"]["name"] == "migrate-2"
+    assert job["spec"]["activeDeadlineSeconds"] == 20
+    pod = job["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert "command" not in pod["containers"][0]
+    assert pod["containers"][0]["env"][0]["valueFrom"]["secretKeyRef"]["name"] == "preview-db"

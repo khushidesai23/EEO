@@ -13,6 +13,8 @@ from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 from yaml.tokens import AliasToken, AnchorToken
 
 ServiceName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,46}[a-z0-9]$|^[a-z]$")]
+EnvKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
+EnvValue = Annotated[str, StringConstraints(max_length=512)]
 Image = Annotated[
     str,
     StringConstraints(pattern=r"^[a-z0-9][a-z0-9./:_-]{0,254}@sha256:[a-f0-9]{64}$"),
@@ -98,15 +100,36 @@ class Service(ConfigModel):
         return self
 
 
+class InitJob(ConfigModel):
+    image: Image
+    dependsOn: list[ServiceName] = Field(min_length=1, max_length=4)
+    uid: int = Field(default=10001, ge=1, le=65535)
+    env: dict[EnvKey, EnvValue] = Field(default_factory=dict, max_length=16)
+    passwordEnv: Literal["DB_PASSWORD"] | None = None
+    timeoutSeconds: int = Field(default=60, ge=1, le=300)
+
+    @model_validator(mode="after")
+    def check_env(self) -> Self:
+        if {"POSTGRES_PASSWORD", "DB_PASSWORD"} & self.env.keys():
+            raise ValueError("Use passwordEnv for the generated preview password")
+        return self
+
+
 class BuildConfig(ConfigModel):
     apiVersion: Literal["eeo.dev/v1alpha1"]
     project: ServiceName
     environment: Environment = Field(default_factory=Environment)
     services: dict[ServiceName, Service] = Field(min_length=1, max_length=16)
+    jobs: dict[Literal["migrate", "seed"], InitJob] = Field(default_factory=dict, max_length=2)
 
     @model_validator(mode="after")
     def check_dependencies(self) -> Self:
         self.build_order()
+        for job in self.jobs.values():
+            if any(
+                name not in self.services or self.services[name].expose for name in job.dependsOn
+            ):
+                raise ValueError("Migration and seed jobs must depend only on internal services")
         return self
 
     def build_order(self) -> tuple[str, ...]:

@@ -73,7 +73,7 @@ def desired(target: Target, registry: str) -> Preview:
     return Preview.model_validate({
         "environmentId": target.request.id, "projectId": target.build.project_id,
         "generation": 1, "desiredState": "ACTIVE",
-        "services": services, "expiresAt": expiration(target, config),
+        "services": services, "jobs": config.jobs, "expiresAt": expiration(target, config),
     })
 
 
@@ -148,19 +148,30 @@ async def transition(item: PreviewRequest, state: str, **fields: Any) -> str:
         fields.update(state=state, feedback_attempts=0, feedback_after=None)
     if fields:
         async with session_factory.begin() as session:
-            await session.execute(
-                update(PreviewRequest).where(PreviewRequest.id == item.id).values(**fields)
+            saved = await session.scalar(
+                update(PreviewRequest).where(
+                    PreviewRequest.id == item.id, PreviewRequest.state == item.state,
+                    PreviewRequest.desired_state == item.desired_state,
+                ).values(**fields).returning(PreviewRequest.id)
             )
+            if saved is None:
+                current = await session.get(PreviewRequest, item.id)
+                if current is None or (
+                    current.desired_state == "DELETED" and current.state != "closed"
+                ):
+                    return "closing"
+                return current.state
     return state
 
 
 async def reconcile(target: Target, api: Any, registry: str, port: int) -> str:
     item, build, pr = target.request, target.build, target.snapshot
     now = datetime.now(UTC)
-    if item.state in {"closed", "failed"}:
+    if item.state == "closed":
         return item.state
     close = (
-        item.state == "closing" or not target.repository.active or target.replaced
+        item.desired_state == "DELETED" or item.state == "closing"
+        or not target.repository.active or target.replaced
         or (pr is not None and pr.state == "closed")
         or (item.state == "provisioning" and pr is not None and pr.head_sha != build.sha)
     )
@@ -173,7 +184,11 @@ async def reconcile(target: Target, api: Any, registry: str, port: int) -> str:
     if close:
         phase = await asyncio.to_thread(cluster_state, api, item.id, build.project_id, None, True)
         return await transition(item, "closed" if phase == "DELETED" else "closing", endpoints={})
-    if item.state == "queued" and (pr is None or pr.head_sha != build.sha):
+    if item.state == "failed":
+        return "failed"
+    if item.state == "queued" and build.pull_request_number is not None and (
+        pr is None or pr.head_sha != build.sha
+    ):
         # Only a confirmed, approved head may start. A prior ready preview may remain until
         # a replacement passes its checks or the PR closes.
         if pr is not None and pr.updated_at > item.requested_at:
@@ -195,7 +210,10 @@ async def reconcile(target: Target, api: Any, registry: str, port: int) -> str:
             if item.state == "ready":
                 return "ready"
             return await transition(item, "ready", endpoints=endpoints)
-    if phase in {"FAILED", "MISSING"} or (
+    if phase == "FAILED":
+        # The operator has withdrawn the route. Keep the failed Job available for diagnostics.
+        return await transition(item, "failed", endpoints={})
+    if phase == "MISSING" or (
         item.state != "ready" and item.submitted_at is not None
         and now - item.submitted_at > timedelta(minutes=5)
     ):
@@ -219,7 +237,7 @@ async def targets(include_feedback: bool) -> list[Target]:
             other.requested_at > PreviewRequest.requested_at,
         ).correlate(BuildRun, PreviewRequest).exists()
     )
-    pending: ColumnElement[bool] = PreviewRequest.state.not_in(("failed", "closed"))
+    pending: ColumnElement[bool] = PreviewRequest.state != "closed"
     if include_feedback:
         pending = or_(pending, and_(
             PreviewRequest.feedback_state.is_distinct_from(PreviewRequest.state),
@@ -251,7 +269,8 @@ async def report(target: Target, state: str) -> None:
     item, build = target.request, target.build
     attempts = item.feedback_attempts if item.state == state else 0
     if (
-        not target.repository.active or state not in FINAL or item.feedback_state == state
+        build.pull_request_number is None or not target.repository.active
+        or state not in FINAL or item.feedback_state == state
         or attempts >= 5
         or (item.state == state and item.feedback_after
             and item.feedback_after > datetime.now(UTC))

@@ -13,7 +13,7 @@ from kubernetes import client, config  # type: ignore[import-untyped]
 from kubernetes.client.exceptions import ApiException  # type: ignore[import-untyped]
 from pydantic import ValidationError
 
-from eeo.preview import OWNER, Preview, Resource, ingress, resources
+from eeo.preview import OWNER, Preview, Resource, ingress, initializer, resources
 
 CONTROL = "eeo-control"
 RESOURCE = ("eeo.dev", "v1alpha1", "environments")
@@ -21,6 +21,7 @@ PLURAL = {
     "Namespace": "namespaces", "ResourceQuota": "resourcequotas", "Secret": "secrets",
     "PersistentVolumeClaim": "persistentvolumeclaims", "Service": "services",
     "NetworkPolicy": "networkpolicies", "Deployment": "deployments", "Ingress": "ingresses",
+    "Job": "jobs", "EndpointSlice": "endpointslices",
 }
 
 
@@ -101,6 +102,51 @@ def ready(deployment: Resource, generation: int) -> bool:
     )
 
 
+def workloads_ready(api: Any, preview: Preview, names: set[str]) -> bool:
+    for name in sorted(names):
+        deployment = request(api, path("apps/v1", "Deployment", preview.namespace(), name), "GET")
+        if deployment is None or not ready(deployment, preview.generation):
+            return False
+    return True
+
+
+def service_endpoints_ready(api: Any, preview: Preview, names: set[str]) -> bool:
+    endpoint = path("discovery.k8s.io/v1", "EndpointSlice", preview.namespace())
+    for name in sorted(names):
+        slices = request(api, endpoint, "GET", query=[
+            ("labelSelector", f"kubernetes.io/service-name={name}"),
+        ])
+        if not slices or not any(
+            entry.get("conditions", {}).get("ready") is True
+            for item in slices["items"] for entry in item.get("endpoints", [])
+        ):
+            return False
+    return True
+
+
+def initialization_phase(api: Any, preview: Preview, owner: str) -> str:
+    for name in ("migrate", "seed"):
+        job = preview.jobs.get(name)
+        if job is None:
+            continue
+        rendered = initializer(preview, name, job, owner)
+        endpoint = path("batch/v1", "Job", preview.namespace(), rendered["metadata"]["name"])
+        current = request(api, endpoint, "GET", missing_ok=True)
+        if current is None:
+            apply_resource(api, rendered, owner)
+            return "PROVISIONING"
+        require_owner(current, owner)
+        conditions = {
+            item["type"] for item in current.get("status", {}).get("conditions", [])
+            if item.get("status") == "True"
+        }
+        if "Failed" in conditions:
+            return "FAILED"
+        if "Complete" not in conditions:
+            return "PROVISIONING"
+    return "READY"
+
+
 def reconcile(api: Any, preview: Preview, owner: str, observed: Any) -> Resource:
     namespace = preview.namespace()
     ns_path = path("v1", "Namespace", None, namespace)
@@ -122,15 +168,33 @@ def reconcile(api: Any, preview: Preview, owner: str, observed: Any) -> Resource
             "pod-security.kubernetes.io/enforce": "restricted",
         }},
     }, owner)
-    if any(service.passwordEnv for service in preview.services.values()):
+    if any(service.passwordEnv for service in preview.services.values()) or any(
+        job.passwordEnv for job in preview.jobs.values()
+    ):
         ensure_password(api, namespace, owner)
+    prerequisites = {name for job in preview.jobs.values() for name in job.dependsOn}
+    deferred = []
     for resource in resources(preview, owner):
+        kind = resource["kind"]
+        name = resource["metadata"]["name"]
+        target = name.removesuffix("-data") if kind == "PersistentVolumeClaim" else name
+        if preview.jobs and kind in {"Service", "Deployment", "PersistentVolumeClaim"}:
+            if target not in prerequisites:
+                deferred.append(resource)
+                continue
         apply_resource(api, resource, owner)
-    deployments = [
-        request(api, path("apps/v1", "Deployment", namespace, name), "GET")
-        for name in preview.services
-    ]
-    if not all(item and ready(item, preview.generation) for item in deployments):
+    if preview.jobs:
+        ready_to_initialize = workloads_ready(api, preview, prerequisites) and (
+            service_endpoints_ready(api, preview, prerequisites)
+        )
+        phase = initialization_phase(api, preview, owner) if ready_to_initialize else "PROVISIONING"
+        if phase != "READY":
+            delete_owned(api, ingress_path, owner)
+            status["phase"] = phase
+            return status
+    for resource in deferred:
+        apply_resource(api, resource, owner)
+    if not workloads_ready(api, preview, set(preview.services)):
         delete_owned(api, ingress_path, owner)
         status["phase"] = "PROVISIONING"
         return status

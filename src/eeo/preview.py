@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Literal, Self
+from typing import Any, Literal, Self
 
-from pydantic import UUID4, AwareDatetime, Field, StringConstraints, model_validator
+from pydantic import UUID4, AwareDatetime, Field, model_validator
 
-from eeo.build_config import ConfigModel, Image, Resources, ServiceName, Storage
+from eeo.build_config import (
+    ConfigModel,
+    EnvKey,
+    EnvValue,
+    Image,
+    InitJob,
+    Resources,
+    ServiceName,
+    Storage,
+)
 
 OWNER = "eeo.dev/environment-owner"
 APP = "eeo.dev/service"
 ROUTED = "eeo.dev/exposed"
 Resource = dict[str, Any]
-EnvKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]
-EnvValue = Annotated[str, StringConstraints(max_length=512)]
 
 
 class Workload(ConfigModel):
@@ -49,6 +56,16 @@ class Preview(ConfigModel):
     desiredState: Literal["ACTIVE", "DELETED"]
     expiresAt: AwareDatetime | None = None
     services: dict[ServiceName, Workload] = Field(min_length=1, max_length=8)
+    jobs: dict[Literal["migrate", "seed"], InitJob] = Field(default_factory=dict, max_length=2)
+
+    @model_validator(mode="after")
+    def check_job_dependencies(self) -> Self:
+        for job in self.jobs.values():
+            if any(
+                name not in self.services or self.services[name].expose for name in job.dependsOn
+            ):
+                raise ValueError("Preview jobs must depend only on internal services")
+        return self
 
     def namespace(self) -> str:
         return f"eeo-{self.environmentId.hex}"
@@ -72,7 +89,7 @@ def resources(spec: Preview, owner: str) -> list[Resource]:
     dns = {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}
     output = [
         resource("v1", "ResourceQuota", "preview", spec={"hard": {
-            "pods": "8", "services": "8", "persistentvolumeclaims": "8",
+            "pods": "10", "services": "8", "persistentvolumeclaims": "8", "count/jobs.batch": "8",
             "requests.cpu": "2", "requests.memory": "4Gi", "requests.storage": "16Gi",
             "limits.cpu": "8", "limits.memory": "8Gi",
         }}),
@@ -155,6 +172,43 @@ def resources(spec: Preview, owner: str) -> list[Resource]:
             }),
         ])
     return output
+
+
+def initializer(spec: Preview, name: str, job: InitJob, owner: str) -> Resource:
+    env: list[Resource] = [
+        {"name": key, "value": value} for key, value in sorted(job.env.items())
+    ]
+    if job.passwordEnv:
+        env.append({"name": job.passwordEnv, "valueFrom": {
+            "secretKeyRef": {"name": "preview-db", "key": "password"},
+        }})
+    return {
+        "apiVersion": "batch/v1", "kind": "Job",
+        "metadata": {
+            "name": f"{name}-{spec.generation}", "namespace": spec.namespace(),
+            "labels": {OWNER: owner},
+        },
+        "spec": {
+            "activeDeadlineSeconds": job.timeoutSeconds,
+            "backoffLimit": 0,
+            "template": {"metadata": {"labels": {OWNER: owner}}, "spec": {
+                "restartPolicy": "Never", "automountServiceAccountToken": False,
+                "securityContext": {
+                    "runAsNonRoot": True, "runAsUser": job.uid, "runAsGroup": job.uid,
+                    "seccompProfile": {"type": "RuntimeDefault"},
+                },
+                "containers": [{
+                    "name": name, "image": job.image, "env": env,
+                    "securityContext": {"allowPrivilegeEscalation": False,
+                                        "capabilities": {"drop": ["ALL"]}},
+                    "resources": {
+                        "requests": {"cpu": "100m", "memory": "128Mi"},
+                        "limits": {"cpu": "500m", "memory": "512Mi"},
+                    },
+                }],
+            }},
+        },
+    }
 
 
 def ingress(spec: Preview, owner: str) -> Resource:

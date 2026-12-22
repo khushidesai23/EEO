@@ -114,7 +114,7 @@ class BuildRun(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
-    pull_request_number: Mapped[int] = mapped_column(Integer)
+    pull_request_number: Mapped[int | None] = mapped_column(Integer)
     sha: Mapped[str] = mapped_column(String(40))
     state: Mapped[str] = mapped_column(String(16))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -137,3 +137,20 @@ class PreviewRequest(Base):
     feedback_state: Mapped[str | None] = mapped_column(String(16))
     feedback_attempts: Mapped[int] = mapped_column(Integer, default=0)
     feedback_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    desired_state: Mapped[str] = mapped_column(String(16), default="ACTIVE")
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        UniqueConstraint("project_id", "actor", "request_key", name="uq_audit_request"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id"), index=True)
+    actor: Mapped[str] = mapped_column(String(255))
+    action: Mapped[str] = mapped_column(String(32))
+    target: Mapped[uuid.UUID] = mapped_column(Uuid)
+    request_key: Mapped[str] = mapped_column(String(128))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

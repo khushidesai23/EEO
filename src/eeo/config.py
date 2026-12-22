@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     allow_local_auth: bool = False
     local_auth_token: SecretStr | None = None
     local_auth_user_id: str = "local-dev"
+    oidc_issuer: str | None = None
+    oidc_audience: str | None = None
+    oidc_jwks_url: str | None = None
+    preview_image_prefixes: tuple[str, ...] = ()
 
     @property
     def sqlalchemy_database_url(self) -> URL:

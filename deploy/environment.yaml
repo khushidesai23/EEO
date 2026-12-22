@@ -38,6 +38,8 @@ spec:
                   message: generation cannot move backwards
                 - rule: self.generation > oldSelf.generation || self.services == oldSelf.services
                   message: changing services requires a new generation
+                - rule: self.generation > oldSelf.generation || self.jobs == oldSelf.jobs
+                  message: changing jobs requires a new generation
                 - rule: oldSelf.desiredState != 'DELETED' || self.desiredState == 'DELETED'
                   message: a deleted preview cannot be reopened
               properties:
@@ -57,6 +59,42 @@ spec:
                 expiresAt:
                   type: string
                   format: date-time
+                jobs:
+                  type: object
+                  default: {}
+                  maxProperties: 2
+                  additionalProperties:
+                    type: object
+                    required: [image, dependsOn]
+                    properties:
+                      image:
+                        type: string
+                        maxLength: 320
+                        pattern: '^[a-z0-9][a-z0-9./:_-]{0,254}@sha256:[a-f0-9]{64}$'
+                      dependsOn:
+                        type: array
+                        minItems: 1
+                        maxItems: 4
+                        items:
+                          type: string
+                          maxLength: 48
+                      uid:
+                        type: integer
+                        minimum: 1
+                        maximum: 65535
+                      env:
+                        type: object
+                        maxProperties: 16
+                        additionalProperties:
+                          type: string
+                          maxLength: 512
+                      passwordEnv:
+                        type: string
+                        enum: [DB_PASSWORD]
+                      timeoutSeconds:
+                        type: integer
+                        minimum: 1
+                        maximum: 300
                 services:
                   type: object
                   minProperties: 1

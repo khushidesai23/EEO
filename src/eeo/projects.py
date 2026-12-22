@@ -15,7 +15,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from eeo.auth import local_user
+from eeo.auth import authenticated_user, local_user
 from eeo.config import get_settings
 from eeo.db import get_session
 from eeo.github import GitHubAPIError, fetch_installation_repositories
@@ -23,7 +23,8 @@ from eeo.models import GitHubInstallState, Installation, Project, ProjectMembers
 
 router = APIRouter(tags=["projects", "github"])
 Session = Annotated[AsyncSession, Depends(get_session)]
-Actor = Annotated[str, Depends(local_user)]
+Actor = Annotated[str, Depends(authenticated_user)]
+Operator = Annotated[str, Depends(local_user)]
 
 
 class ProjectCreate(BaseModel):
@@ -78,7 +79,7 @@ async def _save_installation(
 
 
 @router.post("/api/v1/github/installations/start")
-async def start_installation(session: Session, actor: Actor) -> dict[str, str]:
+async def start_installation(session: Session, actor: Operator) -> dict[str, str]:
     """Create a one-time state token and return the GitHub App installation URL."""
     slug = get_settings().github_app_slug
     if not slug:
@@ -130,7 +131,7 @@ async def complete_installation(
 
 
 @router.post("/api/v1/github/installations/{installation_id}/sync")
-async def sync_installation(installation_id: int, session: Session, _: Actor) -> dict[str, int]:
+async def sync_installation(installation_id: int, session: Session, _: Operator) -> dict[str, int]:
     """Refresh the inventory of a verified GitHub App installation."""
     try:
         account, repositories = await fetch_installation_repositories(installation_id)
@@ -142,7 +143,7 @@ async def sync_installation(installation_id: int, session: Session, _: Actor) ->
 
 
 @router.post("/api/v1/projects", status_code=status.HTTP_201_CREATED)
-async def create_project(body: ProjectCreate, session: Session, actor: Actor) -> dict[str, str]:
+async def create_project(body: ProjectCreate, session: Session, actor: Operator) -> dict[str, str]:
     """Register one authorized repository and grant its creator maintainer access."""
     repository = await session.scalar(
         select(Repository).where(
